@@ -165,8 +165,8 @@ const ConsultationBooking: React.FC<{
 
         {!clash && (
           <p className="text-[13px] text-[#1d4d55] bg-teal-50 border border-teal-100 rounded-2xl p-4 leading-relaxed mb-6">
-            <strong>Your {money(booking.amountKes)} comes off your order</strong> if you place it within {booking.creditDays} days
-            of the meeting{booking.creditExpires ? ` — by ${formatDateLong(booking.creditExpires)}` : ''}.
+            <strong>Your {money(booking.amountKes)} comes off your order</strong> once we have met, if you order within {booking.creditDays} days
+            of the meeting{booking.creditExpires ? ` — by ${formatDateLong(booking.creditExpires)}` : ''}. It is not refunded if you do not come.
           </p>
         )}
 
@@ -325,13 +325,14 @@ const ConsultationBooking: React.FC<{
           <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#7fc2ce]">Before you pay</p>
           <p className="text-sm"><strong>In-person consultation fee: {money(fee)}</strong> <span className="text-neutral-400">(non-refundable)</span></p>
           <p className="text-sm text-neutral-300 leading-relaxed">
-            <strong className="text-white">Credit policy:</strong> 100% of this fee ({money(fee)}) is credited directly toward your
-            procurement order if you place it within {settings.consultationCreditDays} days of our meeting.
+            <strong className="text-white">Credit policy:</strong> attend the meeting, then place your procurement order within
+            {' '}{settings.consultationCreditDays} days of it, and 100% of this fee ({money(fee)}) comes off what you pay.
+            {' '}If you do not turn up, the fee is neither refunded nor credited to a later order.
           </p>
           <label className="flex items-start gap-3 pt-2 cursor-pointer">
             <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} disabled={locked}
               className="mt-0.5 w-4 h-4 accent-[#FF9900]" />
-            <span className="text-[12.5px] text-neutral-300">I understand the fee and how the credit works.</span>
+            <span className="text-[12.5px] text-neutral-300">I understand the fee is not refundable, and comes off my order only if I attend.</span>
           </label>
         </div>
 

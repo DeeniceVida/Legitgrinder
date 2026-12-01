@@ -108,9 +108,9 @@ export const clientEmail = (b: any): string => shell(
        ${row('Fee paid', money(b.paidKes))}
      </table>
      <p style="margin:18px 0 0;padding:14px 16px;border-radius:10px;background:#f2f9fa;color:#1d4d55;font-size:13px;line-height:1.6;">
-       <strong>Your ${money(b.amountKes)} comes off your order.</strong> Place your procurement order within
-       ${esc(b.creditDays)} days of the meeting${b.creditExpires ? ` (by ${esc(longDate(b.creditExpires))})` : ''} and the full fee is credited.
-       The fee is not refundable in cash.
+       <strong>Your ${money(b.amountKes)} comes off your order.</strong> Come to the meeting, then place your order within
+       ${esc(b.creditDays)} days${b.creditExpires ? ` (by ${esc(longDate(b.creditExpires))})` : ''} and the full fee is credited.
+       It is never refunded in cash, and a meeting you do not attend is not credited.
      </p>
      ${b.hubMapUrl ? `<div style="text-align:center;margin:24px 0 4px;">
        <a href="${esc(b.hubMapUrl)}" style="display:inline-block;background:#0f1a1c;color:#fff;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;padding:14px 30px;border-radius:999px;">Open the location</a>

@@ -63,7 +63,7 @@ const ConsultationGate: React.FC<{ onSubmit?: (c: any) => void }> = () => {
   if (!settings.consultationsEnabled && !preview && !invite) return <LegacyConsultation />;
 
   const points = [
-    { icon: <Coins size={24} weight="duotone" className="text-[#3D8593]" />, title: `${money(settings.consultationFeeKes)} to book the meeting`, body: `It comes off your order in full if you order within ${settings.consultationCreditDays} days of meeting. It holds the time, so it is not refunded if you do not order.` },
+    { icon: <Coins size={24} weight="duotone" className="text-[#3D8593]" />, title: `${money(settings.consultationFeeKes)} to book the meeting`, body: `Come to the meeting and it comes off your order in full, if you order within ${settings.consultationCreditDays} days. It holds the time, so it is never refunded.` },
     { icon: <Storefront size={24} weight="duotone" className="text-[#FF9900]" />, title: 'In person, in Nairobi', body: 'We agree somewhere that suits you both and confirm it on WhatsApp once your meeting is booked.' },
     { icon: <Clock size={24} weight="duotone" className="text-[#3D8593]" />, title: 'Days the founder is in Nairobi', body: 'Pick a highlighted date on the calendar. Meetings run back to back, so the best times go first.' },
     { icon: <Handshake size={24} weight="duotone" className="text-[#FF9900]" />, title: 'Leave with a plan', body: 'Suppliers, landed cost, lead time and the risks — for exactly what you want to import.' },
@@ -115,8 +115,9 @@ const ConsultationGate: React.FC<{ onSubmit?: (c: any) => void }> = () => {
                 <dl className="space-y-4 mb-7">
                   {[
                     ['You pay', `${money(settings.consultationFeeKes)} to hold your time, by card or M-Pesa.`],
-                    ['You get it back', `In full against your order — placed within ${settings.consultationCreditDays} days of the meeting, it comes off what you pay.`],
-                    ['If you do not order', 'It is not refunded. That is what keeps the time yours rather than someone else’s.'],
+                    ['You get it back', `Come to the meeting, then order within ${settings.consultationCreditDays} days, and the full ${money(settings.consultationFeeKes)} comes off what you pay.`],
+                    ['If you do not turn up', 'The fee is gone — not refunded, and not credited against a later order. That is what keeps the time yours rather than someone else’s.'],
+                    ['If you come but do not order', 'The fee is not refunded. You keep the plan we worked out.'],
                     ['Where', 'Somewhere in Nairobi that suits us both. We agree it on WhatsApp once your time is booked.'],
                     ['How long', 'About an hour and a half, one to one.'],
                   ].map(([k, v]) => (

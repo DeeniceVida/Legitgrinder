@@ -125,7 +125,9 @@ check('owner email has a WhatsApp link in 254 form', ownerEmail(goodBooking).inc
 const ce = clientEmail(goodBooking);
 check('client pass has the date in words', ce.includes('Thursday 10 December'), ce.match(/See you [^<]+/)?.[0]);
 check('client pass has the map button', ce.includes('https://maps.app.goo.gl/x'));
-check('client pass states the credit and that it is not cash-refundable', /comes off your order/.test(ce) && /not refundable in cash/.test(ce));
+check('client pass states the credit and that it is not cash-refundable', /comes off your order/.test(ce) && /never refunded in cash/.test(ce));
+// Showing up is the condition of the credit, not just ordering.
+check('client pass says a meeting you skip is not credited', /Come to the meeting/.test(ce) && /do not attend is not credited/.test(ce));
 // There is no shop, so this is the normal case rather than the exception:
 // the place is agreed per booking and sent on WhatsApp afterwards.
 check('client pass with no address yet says so honestly',

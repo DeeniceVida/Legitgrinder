@@ -128,7 +128,7 @@ const BookingsPanel: React.FC = () => {
     return `${window.location.origin}/consultation?${q.toString()}`;
   })();
   const waInvite = `https://wa.me/?text=${encodeURIComponent(
-    `Here is your booking link for our meeting. Pick a time and pay the KES ${settings.consultationFeeKes.toLocaleString()} to hold it — it comes off your order.\n\n${inviteLink}`
+    `Here is your booking link for our meeting. Pick a time and pay the KES ${settings.consultationFeeKes.toLocaleString()} to hold it — it comes off your order once we have met.\n\n${inviteLink}`
   )}`;
   const copyInvite = () => {
     navigator.clipboard.writeText(inviteLink)
