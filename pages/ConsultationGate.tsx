@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Storefront, Coins, Clock, Handshake } from '@phosphor-icons/react';
 import LegacyConsultation from './Consultation';
@@ -32,7 +32,27 @@ const ConsultationGate: React.FC<{ onSubmit?: (c: any) => void }> = () => {
    * which refuses anyone whose code does not match.
    */
   const invite = (params.get('invite') || '').trim();
+  /**
+   * What he already knows this client wants, carried in the link so they are
+   * not asked to retype a conversation the two of them have already had.
+   */
+  const prefill = {
+    products: (params.get('item') || '').trim(),
+    quantity: (params.get('qty') || '').trim(),
+    budget: (params.get('budget') || '').trim(),
+  };
   const [settings, setSettings] = useState<BookingSettings | null>(null);
+  /**
+   * Terms first, booking second. He sends this link so a client can read what
+   * the fee is and what happens to it; putting a calendar in front of that
+   * asks for money before the person has agreed to anything.
+   */
+  const [ready, setReady] = useState(false);
+  const bookRef = useRef<HTMLDivElement>(null);
+  const startBooking = () => {
+    setReady(true);
+    requestAnimationFrame(() => bookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
 
   useEffect(() => { fetchBookingSettings().then(setSettings); }, []);
 
@@ -43,7 +63,7 @@ const ConsultationGate: React.FC<{ onSubmit?: (c: any) => void }> = () => {
   if (!settings.consultationsEnabled && !preview && !invite) return <LegacyConsultation />;
 
   const points = [
-    { icon: <Coins size={24} weight="duotone" className="text-[#3D8593]" />, title: `${money(settings.consultationFeeKes)} consultation fee`, body: `Credited in full to your order if you place it within ${settings.consultationCreditDays} days of the meeting.` },
+    { icon: <Coins size={24} weight="duotone" className="text-[#3D8593]" />, title: `${money(settings.consultationFeeKes)} to book the meeting`, body: `It comes off your order in full if you order within ${settings.consultationCreditDays} days of meeting. It holds the time, so it is not refunded if you do not order.` },
     { icon: <Storefront size={24} weight="duotone" className="text-[#FF9900]" />, title: 'In person, in Nairobi', body: 'We agree somewhere that suits you both and confirm it on WhatsApp once your meeting is booked.' },
     { icon: <Clock size={24} weight="duotone" className="text-[#3D8593]" />, title: 'Days the founder is in Nairobi', body: 'Pick a highlighted date on the calendar. Meetings run back to back, so the best times go first.' },
     { icon: <Handshake size={24} weight="duotone" className="text-[#FF9900]" />, title: 'Leave with a plan', body: 'Suppliers, landed cost, lead time and the risks — for exactly what you want to import.' },
@@ -76,7 +96,49 @@ const ConsultationGate: React.FC<{ onSubmit?: (c: any) => void }> = () => {
           </div>
         </Reveal>
         <Reveal delay={130}>
-          <ConsultationBooking settings={settings} preview={preview && !settings.consultationsEnabled} invite={invite} />
+          <div ref={bookRef} className="scroll-mt-28">
+            {ready ? (
+              <ConsultationBooking
+                settings={settings}
+                preview={preview && !settings.consultationsEnabled}
+                invite={invite}
+                prefill={prefill}
+              />
+            ) : (
+              /* What he is agreeing to, before anything asks him for money. */
+              <div className="bg-white rounded-[1.75rem] border border-gray-100 shadow-sm p-7 md:p-9">
+                <p className="eyebrow text-[#3D8593] mb-3">Before you book</p>
+                <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-6">
+                  What it costs, and what happens to it.
+                </h2>
+
+                <dl className="space-y-4 mb-7">
+                  {[
+                    ['You pay', `${money(settings.consultationFeeKes)} to hold your time, by card or M-Pesa.`],
+                    ['You get it back', `In full against your order — placed within ${settings.consultationCreditDays} days of the meeting, it comes off what you pay.`],
+                    ['If you do not order', 'It is not refunded. That is what keeps the time yours rather than someone else’s.'],
+                    ['Where', 'Somewhere in Nairobi that suits us both. We agree it on WhatsApp once your time is booked.'],
+                    ['How long', 'About an hour and a half, one to one.'],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex flex-col sm:flex-row sm:gap-5">
+                      <dt className="text-[10px] font-black uppercase tracking-widest text-gray-400 sm:w-40 shrink-0 pt-1">{k}</dt>
+                      <dd className="text-[14px] text-gray-700 font-light leading-relaxed">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <button
+                  onClick={startBooking}
+                  className="w-full h-14 rounded-full bg-[#0f1a1c] text-white font-black uppercase text-[11px] tracking-widest hover:bg-[#3D8593] transition-colors"
+                >
+                  That works — pick a date
+                </button>
+                <p className="text-[11px] text-gray-400 font-medium text-center mt-3">
+                  Nothing is charged until you choose a time and confirm.
+                </p>
+              </div>
+            )}
+          </div>
         </Reveal>
       </div>
     </div>

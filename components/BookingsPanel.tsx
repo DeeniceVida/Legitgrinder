@@ -75,6 +75,10 @@ const BookingsPanel: React.FC = () => {
   const [creditInvoice, setCreditInvoice] = useState('');
   /** Which booking's meeting place is being typed, and what has been typed. */
   const [inviteCopied, setInviteCopied] = useState(false);
+  /** What he already knows this client wants — optional, rides in the link. */
+  const [linkItem, setLinkItem] = useState('');
+  const [linkQty, setLinkQty] = useState('');
+  const [linkBudget, setLinkBudget] = useState('');
   const [placeFor, setPlaceFor] = useState<string | null>(null);
   const [placeText, setPlaceText] = useState('');
 
@@ -115,9 +119,14 @@ const BookingsPanel: React.FC = () => {
   };
 
   /** The link he sends a client while bookings are still shut to the public. */
-  const inviteLink = settings.inviteCode
-    ? `${window.location.origin}/consultation?invite=${settings.inviteCode}`
-    : '';
+  const inviteLink = (() => {
+    if (!settings.inviteCode) return '';
+    const q = new URLSearchParams({ invite: settings.inviteCode });
+    if (linkItem.trim()) q.set('item', linkItem.trim());
+    if (linkQty.trim()) q.set('qty', linkQty.trim());
+    if (linkBudget.trim()) q.set('budget', linkBudget.trim());
+    return `${window.location.origin}/consultation?${q.toString()}`;
+  })();
   const waInvite = `https://wa.me/?text=${encodeURIComponent(
     `Here is your booking link for our meeting. Pick a time and pay the KES ${settings.consultationFeeKes.toLocaleString()} to hold it — it comes off your order.\n\n${inviteLink}`
   )}`;
@@ -239,6 +248,23 @@ const BookingsPanel: React.FC = () => {
 
         {settings.inviteCode ? (
           <>
+            {/* Fill these in and the client finds them already answered. */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className={lbl}>What they want <span className="text-neutral-300 normal-case font-medium">— optional</span></label>
+                <input className={input} value={linkItem} onChange={e => setLinkItem(e.target.value)}
+                  placeholder="e.g. Fiber laser engraver" />
+              </div>
+              <div>
+                <label className={lbl}>How many</label>
+                <input className={input} value={linkQty} onChange={e => setLinkQty(e.target.value)} placeholder="e.g. 2 units" />
+              </div>
+              <div>
+                <label className={lbl}>Their budget</label>
+                <input className={input} value={linkBudget} onChange={e => setLinkBudget(e.target.value)} placeholder="e.g. KES 400,000" />
+              </div>
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <input readOnly value={inviteLink} onFocus={e => e.currentTarget.select()}
                 className={input + ' flex-1 min-w-[260px] font-mono text-[12px]'} />

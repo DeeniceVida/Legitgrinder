@@ -38,7 +38,13 @@ const ConsultationBooking: React.FC<{
   preview?: boolean;
   /** From ?invite= — the database checks it, not this page. */
   invite?: string;
-}> = ({ settings, preview, invite }) => {
+  /**
+   * What he already agreed with this client, carried in the link. Saves them
+   * retyping a conversation the two of them have already had — still editable,
+   * because the client may want to correct it.
+   */
+  prefill?: { products?: string; quantity?: string; budget?: string };
+}> = ({ settings, preview, invite, prefill }) => {
   const today = nairobiNow().date;
   const horizon = addDays(today, CONSULTATION_HORIZON_DAYS);
 
@@ -46,9 +52,9 @@ const ConsultationBooking: React.FC<{
   const [loadingDays, setLoadingDays] = useState(true);
   const [ym, setYm] = useState(() => ({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }));
 
-  const [products, setProducts] = useState('');
-  const [quantity, setQuantity] = useState('');
-  const [budget, setBudget] = useState('');
+  const [products, setProducts] = useState(prefill?.products || '');
+  const [quantity, setQuantity] = useState(prefill?.quantity || '');
+  const [budget, setBudget] = useState(prefill?.budget || '');
   const [date, setDate] = useState<string | null>(null);
   const [slot, setSlot] = useState<string | null>(null);
   const [name, setName] = useState('');
