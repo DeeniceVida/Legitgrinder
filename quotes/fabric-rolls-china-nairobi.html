@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LegitGrinder Quote — Fabric Rolls</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+<style>
+  :root{ --ink:#1a2223; --deep:#0f1a1c; --teal:#3D8593; --amber:#FF9900; --mute:#6b7677; --faint:#9aa4a4; --line:#eef0ef; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:#eceeed; font-family:'Plus Jakarta Sans',Arial,sans-serif; color:var(--ink); }
+
+  /* The grey strip and the Print button are for the screen only. */
+  .bar{ position:sticky; top:0; z-index:5; background:var(--deep); color:#fff; padding:12px 18px;
+        display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .bar p{ margin:0; font-size:12.5px; color:#b9c6c7; }
+  .bar strong{ color:#fff; }
+  .bar button{ font:inherit; font-size:11px; font-weight:900; letter-spacing:2px; text-transform:uppercase;
+               background:var(--amber); color:var(--deep); border:0; border-radius:999px; padding:11px 24px; cursor:pointer; }
+  .bar button:hover{ background:#ffad33; }
+
+  .sheet{ width:794px; max-width:100%; margin:24px auto; background:#fff; position:relative;
+          box-shadow:0 18px 48px rgba(15,26,28,.14); }
+  .accent{ height:10px; background:linear-gradient(90deg,var(--teal),var(--amber)); }
+  .pad{ padding:44px 54px 54px; position:relative; }
+  .mark{ position:absolute; top:46%; left:50%; transform:translate(-50%,-50%) rotate(-18deg); width:62%; opacity:.04; pointer-events:none; }
+  .rel{ position:relative; }
+
+  .head{ display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .brand{ display:flex; align-items:center; gap:14px; }
+  .brand img{ width:56px; height:56px; border-radius:12px; object-fit:cover; }
+  .brand .n{ font-size:22px; font-weight:800; letter-spacing:-.5px; }
+  .brand .s{ font-size:9px; font-weight:800; letter-spacing:3px; text-transform:uppercase; color:var(--teal); margin-top:2px; }
+  .pill{ background:var(--deep); color:#fff; font-size:13px; font-weight:800; letter-spacing:3px;
+         text-transform:uppercase; padding:9px 22px; border-radius:999px; white-space:nowrap; }
+
+  .contact{ display:flex; gap:22px; flex-wrap:wrap; border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+            padding:12px 0; font-size:11px; font-weight:600; color:var(--mute); margin:20px 0 30px; }
+
+  .meta{ display:flex; justify-content:space-between; gap:24px; margin-bottom:28px; }
+  .cap{ font-size:10px; color:var(--faint); text-transform:uppercase; letter-spacing:1px; }
+  .val{ font-size:18px; font-weight:800; margin-top:4px; }
+  .val[contenteditable]{ outline:none; border-bottom:1px dashed #cfd8d8; min-width:180px; display:inline-block; }
+  .val[contenteditable]:focus{ border-bottom-color:var(--teal); background:#f6fbfb; }
+
+  h2{ font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:2px; margin:34px 0 12px;
+      padding-bottom:9px; border-bottom:2px solid var(--deep); }
+  .lead{ font-size:13.5px; color:#3f4a4b; line-height:1.7; margin:0 0 4px; }
+
+  table{ width:100%; border-collapse:collapse; }
+  th{ text-align:left; font-size:10px; color:var(--faint); text-transform:uppercase; letter-spacing:1px;
+      padding-bottom:9px; border-bottom:1px solid var(--line); font-weight:800; }
+  .specs td{ padding:11px 4px; border-bottom:1px solid var(--line); font-size:12.5px; vertical-align:top; line-height:1.55; }
+  .specs td:first-child{ font-weight:800; width:118px; color:var(--deep); }
+  .specs td:last-child{ color:#4a5556; }
+
+  .opts{ display:flex; gap:18px; align-items:stretch; }
+  .opt{ flex:1; border:1px solid #dfe6e6; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; }
+  .opt > .t{ background:#f4f8f8; padding:14px 18px; border-bottom:1px solid #dfe6e6; }
+  .opt .k{ font-size:10px; font-weight:900; letter-spacing:2px; text-transform:uppercase; color:var(--teal); }
+  .opt .h{ font-size:15px; font-weight:800; margin-top:3px; }
+  .opt .q{ font-size:11.5px; color:var(--mute); margin-top:3px; font-weight:600; }
+  .opt .b{ padding:6px 18px 2px; flex:1; }
+  .ln{ display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:12.5px; }
+  .ln:last-child{ border-bottom:0; }
+  .ln span:first-child{ color:#4a5556; }
+  .ln span:last-child{ font-weight:800; white-space:nowrap; }
+  .tot{ margin:10px 18px 18px; background:var(--teal); color:#fff; border-radius:9px;
+        padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .tot span:first-child{ font-size:10px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; white-space:nowrap; }
+  .tot span:last-child{ font-size:17px; font-weight:900; white-space:nowrap; }
+
+  .note{ background:#f2f8f8; border:1px solid #d8e8e8; border-radius:10px; padding:13px 17px; margin-top:18px; }
+  .note .l{ font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:1.5px; color:var(--teal); margin-bottom:5px; }
+  .note p{ margin:0; font-size:12px; color:#3f4a4b; line-height:1.65; }
+  .warn{ background:#fff8ed; border-color:#fde4bf; }
+  .warn .l{ color:#a86b12; }
+  .warn p{ color:#7a5210; }
+
+  ul.terms{ margin:0; padding-left:18px; font-size:12px; color:#4a5556; line-height:1.85; }
+  ul.terms strong{ color:var(--deep); }
+
+  .sign{ display:flex; justify-content:space-between; align-items:flex-end; gap:24px; margin-top:46px; }
+  .sign .msg{ font-size:11.5px; color:var(--faint); max-width:330px; line-height:1.65; }
+  .sign .who{ text-align:center; }
+  .sign .who .nm{ border-top:2px solid var(--deep); width:200px; padding-top:8px; font-size:13px; font-weight:700; }
+  .sign .who .rl{ font-size:10px; color:var(--faint); text-transform:uppercase; letter-spacing:1px; margin-top:2px; }
+  .foot{ text-align:center; margin-top:40px; padding-top:18px; border-top:1px solid var(--line);
+         font-size:11px; color:var(--faint); font-weight:600; }
+  .foot b{ color:var(--teal); font-weight:600; }
+
+  @media print{
+    @page{ size:A4; margin:0; }
+    body{ background:#fff; }
+    .bar{ display:none !important; }
+    .sheet{ box-shadow:none; margin:0; width:100%; }
+    .pad{ padding:30px 40px 36px; }
+    .opts, .sign, .note, table{ break-inside:avoid; }
+    h2{ break-after:avoid; }
+    .val[contenteditable]{ border-bottom:0; }
+  }
+  @media (max-width:840px){
+    .pad{ padding:28px 22px 34px; }
+    .opts{ flex-direction:column; }
+    .meta{ flex-direction:column; }
+    .meta > div:last-child{ text-align:left !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <p>Click the client's name and the quote number to type over them, then <strong>Print → Save as PDF</strong> to send it.</p>
+  <button onclick="window.print()">Print / Save as PDF</button>
+</div>
+
+<div class="sheet">
+  <div class="accent"></div>
+  <div class="pad">
+    <img class="mark" alt="" src="https://res.cloudinary.com/dsthpp4oj/image/upload/v1766830586/legitGrinder_PNG_3x-100_oikrja.jpg" />
+    <div class="rel">
+
+      <div class="head">
+        <div class="brand">
+          <img alt="LegitGrinder" src="https://res.cloudinary.com/dsthpp4oj/image/upload/v1766830586/legitGrinder_PNG_3x-100_oikrja.jpg" />
+          <div>
+            <div class="n">LegitGrinder</div>
+            <div class="s">Global Logistics</div>
+          </div>
+        </div>
+        <div class="pill">Quote</div>
+      </div>
+
+      <div class="contact">
+        <div>mungaimports@gmail.com</div><div>@Legitgrinderimports</div><div>+254 791 873 538</div><div>www.legitgrinder.com</div>
+      </div>
+
+      <div class="meta">
+        <div>
+          <div class="cap">Prepared for</div>
+          <div class="val" contenteditable="true" spellcheck="false">Client name</div>
+        </div>
+        <div style="text-align:right;">
+          <div class="cap">Quote No &nbsp;·&nbsp; Date</div>
+          <div class="val"><span contenteditable="true" spellcheck="false">LGQ-0001</span> &nbsp;·&nbsp; <span id="today">—</span></div>
+        </div>
+      </div>
+
+      <h2>What this quote covers</h2>
+      <p class="lead">
+        Fabric rolls, <strong>China → Nairobi by sea</strong>. The shipping figure below is <strong>all-in</strong>: ocean
+        freight, duty, taxes and clearing, delivered to our Nairobi warehouse. Two order sizes are priced so you can
+        compare before you commit.
+      </p>
+
+      <h2>Fabric specifications</h2>
+      <table class="specs">
+        <thead><tr><th>Fabric</th><th>Specification</th></tr></thead>
+        <tbody>
+          <tr><td>Denim</td><td>3/1 Right-Hand Twill Denim, 10–12 oz — 100% Cotton or 98/2 Stretch</td></tr>
+          <tr><td>Spandex</td><td>4-Way Stretch Tricot / Interlock — 80% Nylon / 20% Elastane, 180–220 GSM</td></tr>
+          <tr><td>Twill</td><td>Piece-Dyed Chino / Workwear Twill — 65/35 TC, 240 GSM, 2/1 or 3/1 Twill</td></tr>
+          <tr><td>Fleece</td><td>300 GSM Single-Sided Brushed CVC &amp; Double-Sided Anti-Pill Polar Fleece</td></tr>
+          <tr><td>Scrubs fabric</td><td>4-Way Stretch Medical Poplin / TR Twill — 75/19/6 Poly/Rayon/Spandex, 175–200 GSM</td></tr>
+        </tbody>
+      </table>
+      <div class="note" style="margin-top:14px;">
+        <div class="l">Please pass this to your supplier</div>
+        <p>
+          Ask them to describe every item on the commercial invoice and packing list using exactly these
+          specifications. It is what keeps the declaration clean and the clearing predictable.
+          <strong>Item 6 (combat / camouflage) is excluded</strong>, as you asked.
+        </p>
+      </div>
+
+      <h2>Your two options</h2>
+      <div class="opts">
+
+        <div class="opt">
+          <div class="t">
+            <div class="k">Option A</div>
+            <div class="h">Full order</div>
+            <div class="q">160 rolls &nbsp;·&nbsp; ~13.5 CBM &nbsp;·&nbsp; goods value USD 14,535</div>
+          </div>
+          <div class="b">
+            <div class="ln"><span>Shipping, all-in <small style="color:#9aa4a4;">(KES 76,000 / CBM)</small></span><span>KES 1,026,000</span></div>
+            <div class="ln"><span>Cargo insurance <small style="color:#9aa4a4;">(1.5% of goods value)</small></span><span>KES 28,350</span></div>
+            <div class="ln"><span>Handling &amp; documentation</span><span>KES 20,000</span></div>
+          </div>
+          <div class="tot"><span>Estimated total</span><span>KES 1,074,350</span></div>
+        </div>
+
+        <div class="opt">
+          <div class="t">
+            <div class="k">Option B</div>
+            <div class="h">Smaller order</div>
+            <div class="q">100 rolls &nbsp;·&nbsp; ~7.5 CBM &nbsp;·&nbsp; goods value USD 9,285</div>
+          </div>
+          <div class="b">
+            <div class="ln"><span>Shipping, all-in <small style="color:#9aa4a4;">(KES 78,000 / CBM)</small></span><span>KES 585,000</span></div>
+            <div class="ln"><span>Cargo insurance <small style="color:#9aa4a4;">(1.5% of goods value)</small></span><span>KES 18,100</span></div>
+            <div class="ln"><span>Handling &amp; documentation</span><span>KES 20,000</span></div>
+          </div>
+          <div class="tot"><span>Estimated total</span><span>KES 623,100</span></div>
+        </div>
+
+      </div>
+
+      <div class="note warn">
+        <div class="l">What the total does not include</div>
+        <p>
+          The fabric itself. The goods value above is your supplier's invoice value — it is shown here only to work out
+          the insurance. You pay the supplier for the fabric; the figures in this quote are what it costs to land it in
+          Nairobi.
+        </p>
+      </div>
+
+      <h2>Terms</h2>
+      <ul class="terms">
+        <li>The final shipping charge is based on the <strong>actual CBM measured at our China warehouse</strong>.</li>
+        <li>Payment: <strong>50% deposit</strong> to confirm the order, the balance payable before release in Nairobi.</li>
+        <li>Goods are released once payment is complete.</li>
+        <li><strong>Free storage for 3 days</strong> after arrival; KES 500 per CBM per day thereafter.</li>
+        <li>Delivery outside our Nairobi warehouse is quoted separately.</li>
+        <li>This quote is <strong>valid for 7 days</strong>. Insurance is calculated at KES 130 to the US dollar.</li>
+      </ul>
+
+      <div class="sign">
+        <div class="msg">
+          Let me know which option you are going with and we will get moving. Happy to walk through either one on a
+          call first.
+        </div>
+        <div class="who">
+          <div class="nm">Dennis Munga</div>
+          <div class="rl">Prepared By</div>
+        </div>
+      </div>
+
+      <div class="foot">Thank you for choosing <b>LegitGrinder</b> — Authenticity Guaranteed</div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  // If the logo cannot be fetched, hide it rather than print a broken icon.
+  document.querySelectorAll('img').forEach(function (i) { i.onerror = function () { i.style.display = 'none'; }; });
+  // The date the sheet is opened, so a printed copy is never stale.
+  document.getElementById('today').textContent =
+    new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+</script>
+</body>
+</html>
