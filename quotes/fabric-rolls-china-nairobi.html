@@ -248,6 +248,15 @@
   // A logo that cannot be fetched should leave nothing, not a broken-image icon.
   document.querySelectorAll('img').forEach(function (i) { i.onerror = function () { i.style.display = 'none'; }; });
 
+  // ?for=<client>&no=<quote no> fills the sheet without anyone typing in it.
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var who = (q.get('for') || '').trim();
+    var no = (q.get('no') || '').trim();
+    if (who) document.getElementById('client').textContent = who;
+    if (no) document.getElementById('qno').textContent = no;
+  })();
+
   document.getElementById('today').textContent =
     new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
