@@ -39,17 +39,20 @@
   h1 em{ font-style:italic; font-weight:300; color:var(--teal); }
   .sub{ font-size:25px; font-weight:400; color:var(--pale); line-height:1.5; margin-top:26px; max-width:770px; }
 
-  .nums{ display:flex; gap:20px; margin-top:44px; }
+  .nums{ display:flex; gap:15px; margin-top:44px; }
   body.story .nums{ margin-top:70px; }
   .num{ flex:1; background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.1);
-        border-radius:24px; padding:26px 30px 28px; }
-  .num .p{ display:flex; align-items:center; gap:10px; font-size:12.5px; font-weight:800;
-           letter-spacing:3px; text-transform:uppercase; color:var(--dim); }
-  .num .p svg{ width:19px; height:19px; fill:var(--dim); }
-  .num .v{ font-size:66px; font-weight:900; letter-spacing:-3px; line-height:1; margin-top:12px; }
-  .num .l{ font-size:14.5px; font-weight:600; color:var(--dim); margin-top:7px; }
+        border-radius:22px; padding:21px 20px 23px; }
+  .num .p{ display:flex; align-items:center; gap:8px; font-size:10.5px; font-weight:800;
+           letter-spacing:2px; text-transform:uppercase; color:var(--dim); white-space:nowrap; }
+  .num .p svg{ width:17px; height:17px; fill:var(--dim); flex-shrink:0; }
+  .num .v{ font-size:50px; font-weight:900; letter-spacing:-2px; line-height:1; margin-top:11px; }
+  .num .l{ font-size:12.5px; font-weight:600; color:var(--dim); margin-top:6px; }
   .num.tt .v{ color:var(--amber); }
   .num.ig .v{ color:var(--teal); }
+  .num.gg .v{ color:#fff; }
+  .num.gg .stars{ font-size:15px; letter-spacing:2.5px; color:#f5c04e; margin-top:7px; }
+  .num.gg .l{ margin-top:3px; }
 
   h2{ font-size:13px; font-weight:900; letter-spacing:5px; text-transform:uppercase; color:#fff;
       margin-top:52px; padding-bottom:16px; border-bottom:1px solid rgba(255,255,255,.14); }
@@ -114,6 +117,15 @@
         </div>
         <div class="v">3,963</div>
         <div class="l">almost at 4K</div>
+      </div>
+      <div class="num gg">
+        <div class="p">
+          <svg viewBox="0 0 24 24"><path d="M12 2.2 14.9 8.6l6.9.7-5.2 4.7 1.5 6.8L12 17.4l-6.1 3.4 1.5-6.8L2.2 9.3l6.9-.7L12 2.2Z"/></svg>
+          Google
+        </div>
+        <div class="v">100+</div>
+        <div class="stars">★★★★★</div>
+        <div class="l">five-star reviews</div>
       </div>
     </div>
 
