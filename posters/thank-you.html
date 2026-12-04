@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>LegitGrinder — Thank You Poster</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+<style>
+  :root{ --deep:#0b1416; --ink:#0f1a1c; --teal:#3D8593; --amber:#FF9900; --pale:#d6e3e4; --dim:#7e9093; }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{ background:#1a1a1a; font-family:'Plus Jakarta Sans',Arial,sans-serif; }
+
+  /* 1080 x 1350 — Instagram feed. ?v=story swaps to 1080 x 1920 for TikTok. */
+  .card{ width:1080px; height:1350px; position:relative; overflow:hidden; background:var(--deep); color:#fff;
+         display:flex; flex-direction:column; padding:84px 76px 72px; }
+  body.story .card{ height:1920px; padding:150px 76px 340px; }
+  body.story .foot{ flex-direction:column; align-items:flex-start; gap:12px; }
+  body.story .foot .b{ text-align:left; }
+
+  /* Depth: two soft brand-coloured pools and a fine grid, so it is not a flat rectangle. */
+  .glow{ position:absolute; border-radius:50%; filter:blur(90px); pointer-events:none; }
+  .g1{ width:820px; height:820px; top:-340px; right:-280px; background:rgba(61,133,147,.42); }
+  .g2{ width:700px; height:700px; bottom:-300px; left:-260px; background:rgba(255,153,0,.18); }
+  .grid{ position:absolute; inset:0; pointer-events:none; opacity:.5;
+         background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),
+                          linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+         background-size:60px 60px; }
+  .rail{ position:absolute; top:0; left:0; right:0; height:9px; background:linear-gradient(90deg,var(--teal),var(--amber)); }
+  .inner{ position:relative; display:flex; flex-direction:column; height:100%; }
+
+  .top{ display:flex; align-items:center; gap:18px; }
+  .top img{ width:62px; height:62px; border-radius:15px; object-fit:cover; }
+  .top .w{ font-size:27px; font-weight:800; letter-spacing:-.6px; line-height:1.1; }
+  .top .t{ font-size:11px; font-weight:800; letter-spacing:4.5px; text-transform:uppercase; color:var(--teal); margin-top:4px; }
+
+  .eyebrow{ font-size:13px; font-weight:900; letter-spacing:6px; text-transform:uppercase; color:var(--amber); margin-top:66px; }
+  body.story .eyebrow{ margin-top:120px; }
+  h1{ font-size:124px; font-weight:800; letter-spacing:-5px; line-height:.92; margin-top:20px; }
+  h1 em{ font-style:italic; font-weight:300; color:var(--teal); }
+  .sub{ font-size:25px; font-weight:400; color:var(--pale); line-height:1.5; margin-top:26px; max-width:770px; }
+
+  .nums{ display:flex; gap:20px; margin-top:44px; }
+  body.story .nums{ margin-top:70px; }
+  .num{ flex:1; background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.1);
+        border-radius:24px; padding:26px 30px 28px; }
+  .num .p{ display:flex; align-items:center; gap:10px; font-size:12.5px; font-weight:800;
+           letter-spacing:3px; text-transform:uppercase; color:var(--dim); }
+  .num .p svg{ width:19px; height:19px; fill:var(--dim); }
+  .num .v{ font-size:66px; font-weight:900; letter-spacing:-3px; line-height:1; margin-top:12px; }
+  .num .l{ font-size:14.5px; font-weight:600; color:var(--dim); margin-top:7px; }
+  .num.tt .v{ color:var(--amber); }
+  .num.ig .v{ color:var(--teal); }
+
+  h2{ font-size:13px; font-weight:900; letter-spacing:5px; text-transform:uppercase; color:#fff;
+      margin-top:52px; padding-bottom:16px; border-bottom:1px solid rgba(255,255,255,.14); }
+  body.story h2{ margin-top:90px; }
+
+  .does{ display:flex; flex-direction:column; }
+  .do{ display:flex; gap:22px; align-items:flex-start; padding:23px 0; border-bottom:1px solid rgba(255,255,255,.08); }
+  body.story .do{ padding:32px 0; }
+  .do:last-child{ border-bottom:0; }
+  .ic{ width:52px; height:52px; border-radius:15px; background:rgba(61,133,147,.2);
+       border:1px solid rgba(61,133,147,.42); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .ic svg{ width:25px; height:25px; stroke:var(--teal); stroke-width:1.8; fill:none;
+           stroke-linecap:round; stroke-linejoin:round; }
+  .do:nth-child(even) .ic{ background:rgba(255,153,0,.15); border-color:rgba(255,153,0,.4); }
+  .do:nth-child(even) .ic svg{ stroke:var(--amber); }
+  .do .h{ font-size:26px; font-weight:800; letter-spacing:-.5px; }
+  .do .d{ font-size:18px; font-weight:400; color:#9fb0b2; line-height:1.5; margin-top:5px; }
+
+  .foot{ margin-top:auto; padding-top:34px; border-top:1px solid rgba(255,255,255,.14);
+         display:flex; align-items:center; justify-content:space-between; gap:20px; }
+  .foot .a{ font-size:21px; font-weight:800; letter-spacing:-.3px; }
+  .foot .a span{ color:var(--teal); }
+  .foot .b{ font-size:12.5px; font-weight:800; letter-spacing:3.4px; text-transform:uppercase; color:var(--dim); text-align:right; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="rail"></div>
+  <div class="glow g1"></div>
+  <div class="glow g2"></div>
+  <div class="grid"></div>
+
+  <div class="inner">
+
+    <div class="top">
+      <img src="https://res.cloudinary.com/dsthpp4oj/image/upload/v1766830586/legitGrinder_PNG_3x-100_oikrja.jpg" alt="" />
+      <div>
+        <div class="w">LegitGrinder</div>
+        <div class="t">Global Logistics</div>
+      </div>
+    </div>
+
+    <div class="eyebrow">Asante Sana</div>
+    <h1>Thank <em>you.</em></h1>
+    <p class="sub">
+      Every order, every comment, every person who told a friend — this is built on you.
+    </p>
+
+    <div class="nums">
+      <div class="num tt">
+        <div class="p">
+          <svg viewBox="0 0 24 24"><path d="M16.5 2h-3v13.2a2.9 2.9 0 1 1-2.4-2.85V9.3a6.2 6.2 0 1 0 5.4 6.15V8.7a7.1 7.1 0 0 0 4.1 1.3V7a4.4 4.4 0 0 1-4.1-5Z"/></svg>
+          TikTok
+        </div>
+        <div class="v">31.8K</div>
+        <div class="l">of you, and counting</div>
+      </div>
+      <div class="num ig">
+        <div class="p">
+          <svg viewBox="0 0 24 24"><path d="M12 2.2c3.2 0 3.6 0 4.9.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.3.07 1.69.07 4.9s0 3.6-.07 4.9c-.05 1.17-.25 1.8-.41 2.23-.22.56-.48.96-.9 1.38-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.3.06-1.69.07-4.9.07s-3.6 0-4.9-.07c-1.17-.05-1.8-.25-2.23-.41a3.8 3.8 0 0 1-1.38-.9 3.8 3.8 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.21 15.6 2.2 15.2 2.2 12s0-3.6.07-4.9c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.4 2.21 8.8 2.2 12 2.2Zm0 3.2a6.6 6.6 0 1 0 0 13.2 6.6 6.6 0 0 0 0-13.2Zm0 10.9a4.3 4.3 0 1 1 0-8.6 4.3 4.3 0 0 1 0 8.6Zm6.9-11.2a1.55 1.55 0 1 1-3.1 0 1.55 1.55 0 0 1 3.1 0Z"/></svg>
+          Instagram
+        </div>
+        <div class="v">3,963</div>
+        <div class="l">almost at 4K</div>
+      </div>
+    </div>
+
+    <h2>So — what do we actually do?</h2>
+
+    <div class="does">
+
+      <div class="do">
+        <div class="ic">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"/></svg>
+        </div>
+        <div>
+          <div class="h">We source it</div>
+          <div class="d">Phones, laptops, monitors, machines, office furniture — from the USA, UK and China.</div>
+        </div>
+      </div>
+
+      <div class="do">
+        <div class="ic">
+          <svg viewBox="0 0 24 24"><path d="M21.5 2.5 10.8 13.2M21.5 2.5l-6.8 19.4-3.9-8.7-8.7-3.9 19.4-6.8Z"/></svg>
+        </div>
+        <div>
+          <div class="h">We land it</div>
+          <div class="d">Air and sea freight, duty, taxes and clearing all handled. One landed price, Nairobi.</div>
+        </div>
+      </div>
+
+      <div class="do">
+        <div class="ic">
+          <svg viewBox="0 0 24 24"><path d="M2 7h11v9H2zM13 10h4.5l2.5 3v3h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></svg>
+        </div>
+        <div>
+          <div class="h">We deliver it</div>
+          <div class="d">To your door, with a tracking link so you see exactly where your order is.</div>
+        </div>
+      </div>
+
+      <div class="do">
+        <div class="ic">
+          <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M16 15v2"/></svg>
+        </div>
+        <div>
+          <div class="h">We show you the maths</div>
+          <div class="d">Free calculators give the real cost before you commit. One clear fee — no hidden mark-ups.</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="foot">
+      <div class="a">@Legitgrinderimports &nbsp;·&nbsp; <span>legitgrinder.com</span></div>
+      <div class="b">Authenticity<br/>Guaranteed</div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  if (new URLSearchParams(location.search).get('v') === 'story') document.body.classList.add('story');
+</script>
+</body>
+</html>

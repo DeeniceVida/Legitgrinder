@@ -35,3 +35,6 @@ scripts/verify/*.built.mjs
 
 # Generated quote PDFs — the HTML sheet is the source
 quotes/*.pdf
+
+# Generated poster images — the HTML is the source
+posters/*.png
