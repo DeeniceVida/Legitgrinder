@@ -47,6 +47,8 @@ import ChinaQuoteTab from '../components/ChinaQuoteTab';
 import { serviceFeeFor, serviceFeeBasis, looksLikeBusinessGoods } from '../utils/serviceFee';
 import { effectiveStock } from '../utils/productPricing';
 import { collectedKES, feeMissing, outstandingKES, sumCollected, sumFeesEarned, sumInvoiced, sumOutstanding } from '../utils/invoiceMoney';
+import { isShopSale, isImportOrder } from '../utils/shopSale';
+import SoldStockTab from '../components/SoldStockTab';
 import SupervisorPanel from '../components/SupervisorPanel';
 import { UserGear } from '@phosphor-icons/react';
 import type { SupervisorAction } from '../services/supervisor';
@@ -162,7 +164,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }));
   }, [products]);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'monitors' | 'invoices' | 'products' | 'deliveries' | 'groupbuys' | 'corporate' | 'consultations' | 'bookings' | 'pricelist' | 'content' | 'clients' | 'leads' | 'books' | 'security' | 'adbanners' | 'card'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'monitors' | 'invoices' | 'soldstock' | 'products' | 'deliveries' | 'groupbuys' | 'corporate' | 'consultations' | 'bookings' | 'pricelist' | 'content' | 'clients' | 'leads' | 'books' | 'security' | 'adbanners' | 'card'>('overview');
   /**
    * An invoice on its way to Riders & Deliveries. Carries what we already
    * know so the delivery form opens filled in rather than blank — the item is
@@ -280,7 +282,10 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const filteredInvoices = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
-    const list = invoices.filter(inv => {
+    // Shop sales live in their own tab. They are already finished, so listing
+    // them here only invited a status, a tracking number and a review request
+    // that none of them will ever need.
+    const list = invoices.filter(isImportOrder).filter(inv => {
       if (q && !(`${inv.invoiceNumber}`.toLowerCase().includes(q)
         || inv.clientName?.toLowerCase().includes(q)
         || inv.productName?.toLowerCase().includes(q)
@@ -321,7 +326,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Delivered orders that still need a review request (across ALL orders, not
   // just the filtered view) — powers the "To review" pill badge.
   const toReviewCount = useMemo(
-    () => invoices.filter(i => i.status === OrderStatus.DELIVERED && !i.reviewRequestedAt).length,
+    () => invoices.filter(i => isImportOrder(i) && i.status === OrderStatus.DELIVERED && !i.reviewRequestedAt).length,
     [invoices]
   );
 
@@ -394,6 +399,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'clients', name: 'Clients', group: 'Main', icon: <Users className="w-4 h-4" /> },
     { id: 'invoices', name: 'Orders & Invoices', group: 'Main', badge: (newPaidOrderCount + attentionCount) || undefined, icon: <FileText className="w-4 h-4" /> },
     { id: 'products', name: 'Stock', group: 'Main', badge: openEnquiries.length || undefined, icon: <ShoppingBag className="w-4 h-4" /> },
+    // Sold off the shelf. Kept out of Order Control: these are finished, and
+    // have nothing to ship, track or chase.
+    { id: 'soldstock', name: 'Sold Stock', group: 'Main', icon: <TrendingUp className="w-4 h-4" /> },
     { id: 'deliveries', name: 'Riders & Deliveries', group: 'Main', badge: undefined, icon: <Truck className="w-4 h-4" /> },
     { id: 'groupbuys', name: 'Group Buys', group: 'Main', badge: newGroupPayments || undefined, icon: <Users className="w-4 h-4" /> },
     // The corporate lines live behind one collapsible entry — they're catalogue
@@ -3343,6 +3351,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <BusinessCard />
           </div>
         )}
+        {activeTab === 'soldstock' && <SoldStockTab invoices={invoices} />}
+
         {activeTab === 'reports' && <ReportsTab invoices={invoices} clients={clients} />}
 
         {activeTab === 'monitors' && <MonitorsTab />}

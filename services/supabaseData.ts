@@ -1,6 +1,7 @@
 
 import { supabase } from '../lib/supabase';
 import { logSentEmail } from './sentEmails';
+import { SHOP_SALE_NOTE } from '../utils/shopSale';
 import { PricelistItem, Product, Availability, Client, Consultation, ConsultationStatus, BlogPost, FAQItem, Invoice, OrderStatus, SourcingRequest, EBook, PaymentStatus } from '../types';
 
 /**
@@ -1430,7 +1431,7 @@ export const recordShopSale = async (sale: {
             payment_status: PaymentStatus.PAID,
             status: OrderStatus.DELIVERED,
             progress: 100,
-            delivery_note: 'Sold off the shelf — paid outside the website.',
+            delivery_note: SHOP_SALE_NOTE,
         };
         if (sale.costKES != null && Number.isFinite(Number(sale.costKES))) {
             const cost = Math.max(0, Math.round(Number(sale.costKES)));
