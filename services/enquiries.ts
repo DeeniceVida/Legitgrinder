@@ -74,16 +74,36 @@ export const fetchProductEnquiries = async (limit = 100): Promise<ProductEnquiry
   }
 };
 
+/**
+ * Which invoice recorded the money for this enquiry.
+ *
+ * Kept inside `admin_notes` rather than a column of its own so the feature
+ * works the moment it deploys, with no migration to run first. Appended, never
+ * overwritten, so a note typed by hand survives.
+ */
+const INVOICE_MARK = /\[invoice:([^\]]+)\]/;
+export const saleInvoiceOf = (e: ProductEnquiry): string | undefined =>
+  INVOICE_MARK.exec(e.adminNotes || '')?.[1];
+
+/** A sale whose stock moved but whose money was never recorded. */
+export const moneyMissing = (e: ProductEnquiry): boolean =>
+  e.status === 'bought' && !saleInvoiceOf(e);
+
+export const noteForInvoice = (existing: string | undefined, invoiceNumber: string): string =>
+  `${(existing || '').replace(INVOICE_MARK, '').trim()} [invoice:${invoiceNumber}]`.trim();
+
 export const setEnquiryOutcome = async (
   id: string,
   status: 'bought' | 'lost' | 'open',
-  stockAdjusted?: boolean
+  stockAdjusted?: boolean,
+  adminNotes?: string
 ): Promise<{ success: boolean; error?: string }> => {
   const row: any = {
     status,
     resolved_at: status === 'open' ? null : new Date().toISOString(),
   };
   if (stockAdjusted !== undefined) row.stock_adjusted = stockAdjusted;
+  if (adminNotes !== undefined) row.admin_notes = adminNotes;
   const { error } = await supabase.from('product_enquiries').update(row).eq('id', id);
   return { success: !error, error: error?.message };
 };

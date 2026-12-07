@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, Check, X, RefreshCcw, AlertTriangle, Clock } from 'lucide-react';
 import { Product } from '../types';
-import { updateProduct } from '../services/supabaseData';
+import { updateProduct, recordShopSale } from '../services/supabaseData';
 import {
   ProductEnquiry, fetchProductEnquiries, setEnquiryOutcome, deleteEnquiry,
-  ageHours, needsFollowUp,
+  ageHours, needsFollowUp, saleInvoiceOf, moneyMissing, noteForInvoice,
 } from '../services/enquiries';
 
 /**
@@ -12,8 +12,14 @@ import {
  *
  * Every "Order via WhatsApp" tap lands here. Answering "Bought" takes the
  * pieces off stock — including the specific variant when one was chosen — so
- * the shop stops offering something that has already gone. "No sale" closes it
- * and leaves stock alone.
+ * the shop stops offering something that has already gone, AND records the
+ * money as a paid invoice. "No sale" closes it and leaves stock alone.
+ *
+ * The money half was missing for months: stock moved, the shop was right, and
+ * every shilling of it was invisible to Reports, because only invoices count
+ * as revenue and this path never wrote one. A sale off the shelf is the most
+ * profitable kind he makes — the whole margin is his — so it was exactly the
+ * wrong thing to leave uncounted.
  *
  * Anything over a day old is surfaced as needing an answer, because an
  * unanswered enquiry is exactly how stock goes wrong.
@@ -32,6 +38,8 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showResolved, setShowResolved] = useState(false);
+  /** The enquiry being turned into a sale, and what is being typed about it. */
+  const [sale, setSale] = useState<{ id: string; name: string; amount: string; cost: string } | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -70,22 +78,72 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
     return res.success ? null : 'Stock could not be updated.';
   };
 
-  const answer = async (e: ProductEnquiry, bought: boolean) => {
+  const markLost = async (e: ProductEnquiry) => {
     setBusy(e.id); setError(null);
-    let adjusted = false;
-
-    if (bought && !e.stockAdjusted) {
-      const problem = await deductStock(e);
-      if (problem) setError(problem);
-      else { adjusted = true; onProductsChanged(); }
-    }
-
-    const res = await setEnquiryOutcome(e.id, bought ? 'bought' : 'lost', adjusted || e.stockAdjusted);
+    const res = await setEnquiryOutcome(e.id, 'lost', e.stockAdjusted);
     setBusy(null);
     if (!res.success) { setError(res.error || 'Could not save that.'); return; }
-    setEnquiries(prev => prev.map(x => x.id === e.id
-      ? { ...x, status: bought ? 'bought' : 'lost', stockAdjusted: adjusted || x.stockAdjusted }
-      : x));
+    setEnquiries(prev => prev.map(x => (x.id === e.id ? { ...x, status: 'lost' } : x)));
+    onChanged?.();
+  };
+
+  /** Open the form, with the quoted price already filled in. */
+  const startSale = (e: ProductEnquiry) => {
+    setError(null);
+    setSale({
+      id: e.id,
+      name: '',
+      amount: e.unitPriceKES ? String(e.unitPriceKES * (e.quantity || 1)) : '',
+      cost: '',
+    });
+  };
+
+  /**
+   * Stock off the shelf, money on the books, enquiry closed — in that order.
+   * If the invoice fails after stock has moved we stop and say so rather than
+   * closing the enquiry, so the sale stays in front of him until it is whole.
+   */
+  const confirmSale = async () => {
+    if (!sale) return;
+    const e = enquiries.find(x => x.id === sale.id);
+    if (!e) return;
+
+    const received = Math.round(Number(sale.amount) || 0);
+    if (received <= 0) { setError('Type the amount you received.'); return; }
+    const cost = sale.cost.trim() === '' ? undefined : Math.round(Number(sale.cost) || 0);
+
+    setBusy(e.id); setError(null);
+    let adjusted = e.stockAdjusted;
+
+    if (!adjusted) {
+      const problem = await deductStock(e);
+      if (problem) { setError(problem); setBusy(null); return; }
+      adjusted = true;
+      onProductsChanged();
+    }
+
+    const res = await recordShopSale({
+      clientName: sale.name,
+      productName: [e.productName, e.variant].filter(Boolean).join(' — '),
+      quantity: e.quantity,
+      receivedKES: received,
+      costKES: cost,
+    });
+    if (!res.success || !res.invoiceNumber) {
+      setError(res.error || 'The money was not recorded. The stock has already been taken off.');
+      setBusy(null);
+      return;
+    }
+
+    const notes = noteForInvoice(e.adminNotes, res.invoiceNumber);
+    const saved = await setEnquiryOutcome(e.id, 'bought', adjusted, notes);
+    setBusy(null);
+    if (!saved.success) { setError(saved.error || 'Could not save that.'); return; }
+
+    setEnquiries(prev => prev.map(x => (x.id === e.id
+      ? { ...x, status: 'bought' as const, stockAdjusted: adjusted, adminNotes: notes }
+      : x)));
+    setSale(null);
     onChanged?.();
   };
 
@@ -113,6 +171,53 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
     return `${d} day${d === 1 ? '' : 's'} ago`;
   };
 
+  const field = 'w-full px-3 py-2.5 rounded-xl border border-neutral-200 text-sm font-bold text-gray-900 focus:outline-none focus:border-[#3D8593]';
+  const lbl = 'text-[9px] font-black uppercase tracking-widest text-gray-400 mb-1 block';
+  const digits = (v: string) => v.replace(/[^0-9]/g, '');
+
+  const saleForm = (e: ProductEnquiry) => {
+    if (!sale || sale.id !== e.id) return null;
+    const earns = Math.max(0, (Number(sale.amount) || 0) - (Number(sale.cost) || 0));
+    return (
+      <div className="w-full mt-1 pt-4 border-t border-neutral-100">
+        <p className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3">Record the sale</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className={lbl}>Who bought it</label>
+            <input className={field} value={sale.name} placeholder="Name or phone"
+              onChange={ev => setSale(v => v && ({ ...v, name: ev.target.value }))} />
+          </div>
+          <div>
+            <label className={lbl}>Amount received</label>
+            <input className={field} inputMode="numeric" value={sale.amount} placeholder="KES"
+              onChange={ev => setSale(v => v && ({ ...v, amount: digits(ev.target.value) }))} />
+          </div>
+          <div>
+            <label className={lbl}>What it cost you <span className="text-neutral-300 font-bold normal-case tracking-normal">— optional</span></label>
+            <input className={field} inputMode="numeric" value={sale.cost} placeholder="KES"
+              onChange={ev => setSale(v => v && ({ ...v, cost: digits(ev.target.value) }))} />
+          </div>
+        </div>
+        <p className="text-[11px] font-medium text-gray-400 mt-2.5 leading-relaxed">
+          This writes a paid invoice, so the money shows up in Reports.{' '}
+          {sale.cost
+            ? <span className="text-emerald-600 font-bold">You earned KES {earns.toLocaleString()} on this one.</span>
+            : 'Add what it cost you and your earnings are counted too.'}
+        </p>
+        <div className="flex items-center gap-2 mt-3">
+          <button onClick={confirmSale} disabled={busy === e.id}
+            className="px-5 py-2.5 rounded-xl bg-emerald-500 text-white text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-colors disabled:opacity-40">
+            {busy === e.id ? 'Recording…' : e.stockAdjusted ? 'Record the money' : `Record sale — take ${e.quantity} off`}
+          </button>
+          <button onClick={() => setSale(null)} disabled={busy === e.id}
+            className="px-4 py-2.5 rounded-xl border border-neutral-200 text-gray-500 text-[10px] font-black uppercase tracking-widest hover:bg-neutral-50 transition-colors disabled:opacity-40">
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const row = (e: ProductEnquiry) => (
     <div key={e.id} className={`p-4 rounded-2xl border flex flex-wrap items-center gap-4 ${needsFollowUp(e) ? 'border-amber-200 bg-amber-50/60' : 'border-neutral-100 bg-white'}`}>
       <div className="min-w-0 flex-1 basis-56">
@@ -130,14 +235,14 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
       {e.status === 'open' ? (
         <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={() => answer(e, true)}
-            disabled={busy === e.id}
+            onClick={() => startSale(e)}
+            disabled={busy === e.id || sale?.id === e.id}
             className="px-4 py-2.5 rounded-xl bg-emerald-500 text-white text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-colors disabled:opacity-40"
           >
             <Check className="w-3.5 h-3.5 inline mr-1" /> Bought — take {e.quantity} off
           </button>
           <button
-            onClick={() => answer(e, false)}
+            onClick={() => markLost(e)}
             disabled={busy === e.id}
             className="px-4 py-2.5 rounded-xl border border-neutral-200 text-gray-500 text-[10px] font-black uppercase tracking-widest hover:bg-neutral-50 transition-colors disabled:opacity-40"
           >
@@ -149,6 +254,17 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
           <span className={`px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest ${e.status === 'bought' ? 'bg-emerald-50 text-emerald-600' : 'bg-neutral-100 text-gray-400'}`}>
             {e.status === 'bought' ? 'Bought' : 'No sale'}
           </span>
+          {saleInvoiceOf(e) && (
+            <span className="text-[9px] font-black uppercase tracking-widest text-gray-400" title="The invoice that recorded this money">
+              {saleInvoiceOf(e)}
+            </span>
+          )}
+          {moneyMissing(e) && (
+            <button onClick={() => startSale(e)} disabled={busy === e.id || sale?.id === e.id}
+              className="px-3 py-1.5 rounded-full bg-amber-50 text-[#b4740f] text-[9px] font-black uppercase tracking-widest hover:bg-amber-100 transition-colors disabled:opacity-40">
+              Money not recorded — add it
+            </button>
+          )}
           <button onClick={() => reopen(e)} disabled={busy === e.id}
             className="text-[9px] font-black uppercase tracking-widest text-gray-400 hover:text-[#3D8593] transition-colors">
             Reopen
@@ -159,6 +275,7 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
           </button>
         </div>
       )}
+      {saleForm(e)}
     </div>
   );
 

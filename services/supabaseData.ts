@@ -1391,6 +1391,65 @@ export const updateSourcingStatus = async (id: number, status: string): Promise<
     }
 };
 
+/**
+ * A sale made off the shelf, where the money never went through the site —
+ * the WhatsApp path, and walk-ins.
+ *
+ * Stock was always deducted for these; the money never was, so KES 29,050 of
+ * real shop sales sat outside every revenue figure while the pieces left the
+ * shelf. This writes the same kind of PAID invoice that checkout writes, so
+ * Reports, the revenue tiles, the six-month chart and the receipts all see it.
+ *
+ * `costKES` is what the piece cost him. Given one, the margin is stored as
+ * the earned fee, because on a shop sale the margin IS the earnings — unlike
+ * an import, where the fee is a line of its own. Left out, the order simply
+ * reports no earnings, which is honest: nobody knows what it made.
+ *
+ * No `items`, deliberately: checkout does not set them either, and a line
+ * total that rounds away from the invoice total is exactly how the three
+ * mismatched invoices happened.
+ */
+export const recordShopSale = async (sale: {
+    clientName?: string;
+    productName: string;
+    quantity?: number;
+    receivedKES: number;
+    costKES?: number;
+}): Promise<{ success: boolean; invoiceNumber?: string; error?: string }> => {
+    try {
+        const received = Math.max(0, Math.round(Number(sale.receivedKES) || 0));
+        if (received <= 0) return { success: false, error: 'Type the amount you received.' };
+
+        const row: any = {
+            client_name: (sale.clientName || '').trim() || 'Walk-in customer',
+            product_name: sale.productName,
+            quantity: sale.quantity || 1,
+            total_kes: received,
+            amount_paid_kes: received,
+            is_paid: true,
+            payment_status: PaymentStatus.PAID,
+            status: OrderStatus.DELIVERED,
+            progress: 100,
+            delivery_note: 'Sold off the shelf — paid outside the website.',
+        };
+        if (sale.costKES != null && Number.isFinite(Number(sale.costKES))) {
+            const cost = Math.max(0, Math.round(Number(sale.costKES)));
+            row.buying_price_kes = cost;
+            row.service_fee_kes = Math.max(0, received - cost);
+        }
+
+        const { data, error } = await supabase
+            .from('invoices')
+            .insert(row)
+            .select('invoice_number')
+            .maybeSingle();
+        if (error) throw error;
+        return { success: true, invoiceNumber: data?.invoice_number };
+    } catch (error: any) {
+        return { success: false, error: error.message || String(error) };
+    }
+};
+
 // Payment & Invoice Management (Phase 5)
 export const createInvoice = async (invoice: Partial<Invoice>): Promise<{ success: boolean; error?: any; id?: string; invoiceNumber?: string }> => {
     try {

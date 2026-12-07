@@ -38,3 +38,6 @@ quotes/*.pdf
 
 # Generated poster images — the HTML is the source
 posters/*.png
+
+# Built bundles for the verify scripts
+scripts/verify/*.built.mjs
