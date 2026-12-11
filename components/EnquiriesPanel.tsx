@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, Check, X, RefreshCcw, AlertTriangle, Clock } from 'lucide-react';
 import { Product } from '../types';
 import { updateProduct, recordShopSale } from '../services/supabaseData';
+import { optionIndexesFromLabel, deductionPatch } from '../utils/stockDeduction';
 import {
   ProductEnquiry, fetchProductEnquiries, setEnquiryOutcome, deleteEnquiry,
   ageHours, needsFollowUp, saleInvoiceOf, moneyMissing, noteForInvoice,
@@ -54,26 +55,16 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
   const resolved = useMemo(() => enquiries.filter(e => e.status !== 'open'), [enquiries]);
   const chase = open.filter(needsFollowUp);
 
-  /** Take this enquiry's pieces off the shelf. */
+  /**
+    * Take this enquiry's pieces off the shelf, by the same rules a walk-in
+    * sale uses — see utils/stockDeduction. It used to match options by name
+    * here, which took a piece off BOTH of the two identically named racks.
+    */
   const deductStock = async (e: ProductEnquiry): Promise<string | null> => {
     const product = products.find(p => p.id === e.productId);
     if (!product) return 'That product no longer exists, so stock was left alone.';
 
-    const qty = e.quantity || 1;
-    const patch: Partial<Product> = {
-      stockCount: Math.max((product.stockCount || 0) - qty, 0),
-    };
-
-    // The enquiry stores the variant as "Size: 90 x 30cm Black". Match on the
-    // name after the colon so the right piece is the one deducted.
-    if (e.variant && product.variations?.length) {
-      const wanted = e.variant.split(',').map(s => s.split(':').pop()!.trim().toLowerCase());
-      patch.variations = product.variations.map(v =>
-        typeof v.stockCount === 'number' && wanted.includes((v.name || '').trim().toLowerCase())
-          ? { ...v, stockCount: Math.max(v.stockCount - qty, 0) }
-          : v);
-    }
-
+    const patch = deductionPatch(product, optionIndexesFromLabel(product, e.variant), e.quantity || 1);
     const res = await updateProduct(product.id, patch);
     return res.success ? null : 'Stock could not be updated.';
   };

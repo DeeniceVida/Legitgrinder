@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { ShoppingBag, TrendingUp, AlertTriangle } from 'lucide-react';
-import { Invoice } from '../types';
+import { ShoppingBag, TrendingUp, AlertTriangle, Plus } from 'lucide-react';
+import { Invoice, Product } from '../types';
 import { collectedKES, feeEarnedKES } from '../utils/invoiceMoney';
 import { shopSalesOf } from '../utils/shopSale';
+import RecordSaleForm from './RecordSaleForm';
 
 /**
  * Admin → Sold Stock.
@@ -21,7 +22,13 @@ const monthKey = (inv: Invoice) => (inv.createdAt || inv.date || '').slice(0, 7)
 const monthName = (key: string) =>
   key ? new Date(`${key}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : 'Undated';
 
-const SoldStockTab: React.FC<{ invoices: Invoice[] }> = ({ invoices }) => {
+const SoldStockTab: React.FC<{
+  invoices: Invoice[];
+  products: Product[];
+  /** Reload stock and invoices after a sale is recorded. */
+  onRecorded: () => void;
+}> = ({ invoices, products, onRecorded }) => {
+  const [recording, setRecording] = useState(false);
   const sales = useMemo(
     () => shopSalesOf(invoices).sort((a, b) =>
       (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '')),
@@ -59,11 +66,27 @@ const SoldStockTab: React.FC<{ invoices: Invoice[] }> = ({ invoices }) => {
             Sold <span className="text-[#3D8593]">Stock</span>
           </h2>
           <p className="text-[11px] font-bold text-gray-400 mt-1.5 max-w-xl leading-relaxed">
-            Sales off the shelf — paid in person or over WhatsApp, not through the website. Recorded from
-            Stock → WhatsApp enquiries, and counted in Reports like any other money.
+            Sales off the shelf — paid in person or over WhatsApp, not through the website. Every one takes
+            the stock down and counts in Reports like any other money.
           </p>
         </div>
+        {!recording && (
+          <button
+            onClick={() => setRecording(true)}
+            className="px-6 py-3 rounded-2xl bg-[#0f1a1c] text-white text-[10px] font-black uppercase tracking-widest hover:bg-[#3D8593] transition-colors flex items-center gap-2 shadow-lg"
+          >
+            <Plus className="w-4 h-4" /> Record a sale
+          </button>
+        )}
       </div>
+
+      {recording && (
+        <RecordSaleForm
+          products={products}
+          onRecorded={onRecorded}
+          onClose={() => setRecording(false)}
+        />
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {tile('This month', money(sum(thisMonth, collectedKES)),
@@ -98,7 +121,8 @@ const SoldStockTab: React.FC<{ invoices: Invoice[] }> = ({ invoices }) => {
           </span>
           <p className="text-sm font-bold text-gray-900">Nothing sold off the shelf yet.</p>
           <p className="text-[12px] font-medium text-gray-400 mt-1.5 max-w-sm mx-auto leading-relaxed">
-            When you mark a WhatsApp enquiry as bought in Stock, the sale lands here and the money goes into Reports.
+            Press <strong className="text-gray-600">Record a sale</strong> when you sell something in person, or mark a
+            WhatsApp enquiry as bought in Stock. Either way the pieces come off and the money goes into Reports.
           </p>
         </div>
       ) : (

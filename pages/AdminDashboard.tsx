@@ -20,7 +20,7 @@ import { WHATSAPP_NUMBER, PAY_DETAILS } from '../constants';
 import { supabase } from '../lib/supabase';
 import { calculateFinalPrice, updatePricelistItem, updateConsultation, createProduct, updateProduct, deleteProduct, createBlog, updateBlog, deleteBlog, updateClient, deleteClient, fetchSourcingRequests, updateSourcingStatus, updateInvoiceStatus as updateInvoiceStatusInDB, updateInvoicePaymentStatus, updateInvoiceDetails, fetchVisitCount, createEBook, updateEBook, deleteEBook, fetchEBooks, createManualInvoice, deleteInvoice, sendInvoiceEmail, markReviewRequested, notifyBackInStock, fetchWaitlistCounts,
   ShippingAgent, fetchShippingAgents, createShippingAgent, deleteShippingAgent, setInvoiceShippingAgent,
-  fetchInventoryProducts } from '../services/supabaseData';
+  fetchInventoryProducts, fetchInvoicesData } from '../services/supabaseData';
 import {
   PricelistItem, Product, OrderStatus, getOrderProgress,
   Consultation, ConsultationStatus, Availability, Invoice, InvoiceItem, PaymentStatus,
@@ -3351,7 +3351,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <BusinessCard />
           </div>
         )}
-        {activeTab === 'soldstock' && <SoldStockTab invoices={invoices} />}
+        {activeTab === 'soldstock' && (
+          <SoldStockTab
+            invoices={invoices}
+            products={products}
+            onRecorded={() => {
+              fetchInventoryProducts().then(onUpdateProducts).catch(() => {});
+              fetchInvoicesData().then(onUpdateInvoices).catch(() => {});
+            }}
+          />
+        )}
 
         {activeTab === 'reports' && <ReportsTab invoices={invoices} clients={clients} />}
 
