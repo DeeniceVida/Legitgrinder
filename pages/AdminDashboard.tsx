@@ -49,6 +49,7 @@ import { effectiveStock } from '../utils/productPricing';
 import { collectedKES, feeMissing, outstandingKES, sumCollected, sumFeesEarned, sumInvoiced, sumOutstanding } from '../utils/invoiceMoney';
 import { isShopSale, isImportOrder } from '../utils/shopSale';
 import SoldStockTab from '../components/SoldStockTab';
+import NewSalesAlert from '../components/NewSalesAlert';
 import SupervisorPanel from '../components/SupervisorPanel';
 import { UserGear } from '@phosphor-icons/react';
 import type { SupervisorAction } from '../services/supervisor';
@@ -1447,6 +1448,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </div>
         </header>
+
+        <NewSalesAlert invoices={invoices} />
 
         {/* OVERVIEW TAB */}
         {activeTab === 'overview' && (
