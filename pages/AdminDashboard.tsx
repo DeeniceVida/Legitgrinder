@@ -286,7 +286,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // Shop sales live in their own tab. They are already finished, so listing
     // them here only invited a status, a tracking number and a review request
     // that none of them will ever need.
-    const list = invoices.filter(isImportOrder).filter(inv => {
+    const list = invoices.filter(inv => isImportOrder(inv, products)).filter(inv => {
       if (q && !(`${inv.invoiceNumber}`.toLowerCase().includes(q)
         || inv.clientName?.toLowerCase().includes(q)
         || inv.productName?.toLowerCase().includes(q)
@@ -327,7 +327,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Delivered orders that still need a review request (across ALL orders, not
   // just the filtered view) — powers the "To review" pill badge.
   const toReviewCount = useMemo(
-    () => invoices.filter(i => isImportOrder(i) && i.status === OrderStatus.DELIVERED && !i.reviewRequestedAt).length,
+    () => invoices.filter(i => isImportOrder(i, products) && i.status === OrderStatus.DELIVERED && !i.reviewRequestedAt).length,
     [invoices]
   );
 
@@ -2715,6 +2715,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Sales that happened off-site still have to come off the shelf */}
               <EnquiriesPanel
                 products={products}
+                invoices={invoices}
                 onProductsChanged={() => fetchInventoryProducts().then(onUpdateProducts).catch(() => {})}
                 onChanged={loadEnquiries}
               />

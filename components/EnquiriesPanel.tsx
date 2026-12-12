@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, Check, X, RefreshCcw, AlertTriangle, Clock } from 'lucide-react';
-import { Product } from '../types';
+import { Invoice, Product } from '../types';
 import { updateProduct, recordShopSale } from '../services/supabaseData';
 import { optionIndexesFromLabel, deductionPatch } from '../utils/stockDeduction';
+import { answeredAlready } from '../utils/enquiryMatch';
 import {
   ProductEnquiry, fetchProductEnquiries, setEnquiryOutcome, deleteEnquiry,
   ageHours, needsFollowUp, saleInvoiceOf, moneyMissing, noteForInvoice,
@@ -28,12 +29,14 @@ import {
 
 interface Props {
   products: Product[];
+  /** So a tap that has already been paid for stops asking to be answered. */
+  invoices: Invoice[];
   onProductsChanged: () => void;
   /** Answering one changes the dashboard's own counts and best-seller table. */
   onChanged?: () => void;
 }
 
-const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChanged }) => {
+const EnquiriesPanel: React.FC<Props> = ({ products, invoices, onProductsChanged, onChanged }) => {
   const [enquiries, setEnquiries] = useState<ProductEnquiry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -54,6 +57,32 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
   const open = useMemo(() => enquiries.filter(e => e.status === 'open'), [enquiries]);
   const resolved = useMemo(() => enquiries.filter(e => e.status !== 'open'), [enquiries]);
   const chase = open.filter(needsFollowUp);
+
+  /**
+   * Taps that have already been paid for. He should not be asked about a sale
+   * the books already know about — see utils/enquiryMatch.
+   */
+  const settled = useMemo(() => answeredAlready(enquiries, invoices), [enquiries, invoices]);
+
+  /**
+   * Clear the lot in one press. Stock is NOT touched: whatever took the money
+   * — checkout, or recording the sale himself — already took the pieces off.
+   * Deducting again here would quietly sell him short.
+   */
+  const clearSettled = async () => {
+    setBusy('settled');
+    setError(null);
+    for (const { enquiry, sale: inv } of settled) {
+      const res = await setEnquiryOutcome(
+        enquiry.id, 'bought', true, noteForInvoice(enquiry.adminNotes, inv.invoiceNumber));
+      if (!res.success) { setError('Could not clear them all — try again.'); break; }
+      setEnquiries(prev => prev.map(x => x.id === enquiry.id
+        ? { ...x, status: 'bought', stockAdjusted: true, adminNotes: noteForInvoice(x.adminNotes, inv.invoiceNumber) }
+        : x));
+    }
+    setBusy(null);
+    onChanged?.();
+  };
 
   /**
     * Take this enquiry's pieces off the shelf, by the same rules a walk-in
@@ -290,6 +319,40 @@ const EnquiriesPanel: React.FC<Props> = ({ products, onProductsChanged, onChange
           <RefreshCcw className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {settled.length > 0 && (
+        <div className="mx-6 mt-6 rounded-2xl border-2 border-emerald-500 overflow-hidden">
+          <div className="bg-emerald-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-black text-emerald-900 uppercase tracking-widest">
+                {settled.length === 1 ? 'One of these has already been paid for' : `${settled.length} of these have already been paid for`}
+              </p>
+              <p className="text-[11px] font-bold text-emerald-700 mt-1">
+                No need to answer them — the money is already recorded.
+              </p>
+            </div>
+            <button
+              onClick={clearSettled}
+              disabled={busy === 'settled'}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-colors disabled:opacity-40"
+            >
+              {busy === 'settled' ? 'Clearing…' : `Clear ${settled.length}`}
+            </button>
+          </div>
+          <div className="bg-white divide-y divide-emerald-50">
+            {settled.map(({ enquiry, sale: inv }) => (
+              <div key={enquiry.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[12px] font-bold text-gray-500 min-w-0 truncate">
+                  {enquiry.variant || enquiry.productName} · asked {age(enquiry)}
+                </p>
+                <p className="text-[11px] font-black text-emerald-600 shrink-0">
+                  paid · {inv.invoiceNumber}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="p-6 space-y-3">
         {error && (

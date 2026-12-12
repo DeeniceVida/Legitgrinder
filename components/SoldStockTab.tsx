@@ -30,9 +30,9 @@ const SoldStockTab: React.FC<{
 }> = ({ invoices, products, onRecorded }) => {
   const [recording, setRecording] = useState(false);
   const sales = useMemo(
-    () => shopSalesOf(invoices).sort((a, b) =>
+    () => shopSalesOf(invoices, products).sort((a, b) =>
       (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '')),
-    [invoices]);
+    [invoices, products]);
 
   const thisKey = new Date().toISOString().slice(0, 7);
   const [openMonth, setOpenMonth] = useState<string | null>(null);
@@ -66,8 +66,8 @@ const SoldStockTab: React.FC<{
             Sold <span className="text-[#3D8593]">Stock</span>
           </h2>
           <p className="text-[11px] font-bold text-gray-400 mt-1.5 max-w-xl leading-relaxed">
-            Sales off the shelf — paid in person or over WhatsApp, not through the website. Every one takes
-            the stock down and counts in Reports like any other money.
+            Everything sold out of your own stock — in person, over WhatsApp, or paid for on the website.
+            Every one takes the stock down and counts in Reports like any other money.
           </p>
         </div>
         {!recording && (
