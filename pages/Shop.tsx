@@ -6,7 +6,7 @@ import {
 } from '@phosphor-icons/react';
 import { Availability, Product, ProductVariation, OrderStatus } from '../types';
 import { WHATSAPP_NUMBER } from '../constants';
-import { getStockStatus, createInvoice, verifyPaystackPayment, decrementProductStock, decrementVariantStock, fetchLiveStock, sendInvoiceEmail } from '../services/supabaseData';
+import { getStockStatus, createInvoice, verifyPaystackPayment, decrementProductStock, decrementVariantOptions, fetchLiveStock, sendInvoiceEmail } from '../services/supabaseData';
 import { priceForSelection, fromPriceOf, needsVariantForPrice, publicStockLabel, effectiveStock, isAccessory, variantInStock, isPurchasable, sellableQuantity, soldOutOptionGroups, shelveProducts } from '../utils/productPricing';
 import { logProductEnquiry } from '../services/enquiries';
 import { logSentEmail } from '../services/sentEmails';
@@ -286,10 +286,17 @@ const Shop: React.FC<ShopProps> = ({ products, onUpdateProducts }) => {
         // 3. Deduct purchased pieces from stock (locally-stocked items only —
         //    "Import on Order" items are sourced per order and hold no stock)
         if (product.availability === Availability.LOCAL) {
-          const trackedVariant = selectedVarsList.find((v: ProductVariation) => typeof v.stockCount === 'number');
-          if (trackedVariant) {
-            // Variant-tracked stock: deducts the variant AND the product total atomically
-            const newVariants = await decrementVariantStock(product.id, trackedVariant.type || 'Other', trackedVariant.name, quantity);
+          const trackedVariants = selectedVarsList.filter((v: ProductVariation) => typeof v.stockCount === 'number');
+          if (trackedVariants.length > 0) {
+            // EVERY chosen option comes off, not just the first. Someone buying a
+            // board and a container is buying two things, and the container used
+            // to stay on the shelf. The product's own count drops once for the
+            // sale, inside the one function call.
+            const newVariants = await decrementVariantOptions(
+              product.id,
+              trackedVariants.map((v: ProductVariation) => ({ type: v.type, name: v.name })),
+              quantity,
+            );
             if (onUpdateProducts) {
               onUpdateProducts(products.map(p => p.id === product.id
                 ? { ...p, stockCount: Math.max(0, (p.stockCount || 0) - quantity), ...(newVariants ? { variations: newVariants } : {}) }

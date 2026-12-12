@@ -1452,14 +1452,52 @@ export const recordShopSale = async (sale: {
 };
 
 // Payment & Invoice Management (Phase 5)
+/**
+ * Take every chosen option off the shelf in one go — board AND container.
+ *
+ * decrement_variant_stock only handles one option and drops the product count
+ * each time it runs, so calling it per option took two boards off for one sale.
+ * Falls back to it when the newer function is not installed yet, so the shop
+ * behaves whichever order the deploy and the migration happen in.
+ */
+export const decrementVariantOptions = async (
+    productId: string,
+    options: { type?: string; name: string }[],
+    qty: number,
+): Promise<any[] | null> => {
+    const picked = options.filter(o => o && o.name).map(o => ({ type: o.type || 'Other', name: o.name }));
+    const { data, error } = await supabase.rpc('decrement_variant_options', {
+        p_product_id: productId,
+        p_options: picked,
+        p_qty: qty,
+    });
+    if (!error) return Array.isArray(data) ? data : null;
+
+    console.warn('decrement_variant_options unavailable, deducting the first option only:', error.message);
+    if (!picked.length) return null;
+    const { data: legacy } = await supabase.rpc('decrement_variant_stock', {
+        p_product_id: productId,
+        p_variant_type: picked[0].type,
+        p_variant_name: picked[0].name,
+        p_qty: qty,
+    });
+    return Array.isArray(legacy) ? legacy : null;
+};
+
 export const createInvoice = async (invoice: Partial<Invoice>): Promise<{ success: boolean; error?: any; id?: string; invoiceNumber?: string }> => {
     try {
         console.log("💾 Recording Invoice for reference:", invoice.paystackReference);
 
-        // Let the DB assign the sequential order number (LG100001…) unless one was
-        // supplied. Guests can't read the row back under RLS, so we use maybeSingle
-        // and don't depend on the returned row — the insert itself still succeeds.
-        const { data, error } = await supabase
+        // Let the DB assign the sequential order number (LG100001…) unless one
+        // was supplied.
+        //
+        // Do NOT ask for the new row back. A guest is allowed to CREATE an order
+        // but has no permission to read one, and Postgres applies that to the
+        // RETURNING clause too — so asking for the row made it refuse the whole
+        // statement and the order was never written at all. Every purchase by
+        // someone who was not signed in was lost that way: money taken, stock
+        // deducted, no record and no receipt.
+        const { error } = await supabase
             .from('invoices')
             .insert({
                 user_id: invoice.userId,
@@ -1473,16 +1511,22 @@ export const createInvoice = async (invoice: Partial<Invoice>): Promise<{ succes
                 ...(invoice.invoiceNumber ? { invoice_number: invoice.invoiceNumber } : {}),
                 paystack_reference: invoice.paystackReference,
                 progress: invoice.progress || 0
-            })
-            .select('id, invoice_number')
-            .maybeSingle();
+            });
 
         if (error) {
             console.error('CRITICAL: Invoice Persistence Failed:', error.message);
             throw error;
         }
 
-        return { success: true, id: data?.id, invoiceNumber: data?.invoice_number };
+        // Read the number back through the public tracking function, which is
+        // built for exactly this and matches on the payment reference.
+        let invoiceNumber = invoice.invoiceNumber;
+        if (!invoiceNumber && invoice.paystackReference) {
+            const { data: tracked } = await supabase.rpc('track_order', { code: invoice.paystackReference });
+            if (Array.isArray(tracked) && tracked[0]?.invoice_number) invoiceNumber = tracked[0].invoice_number;
+        }
+
+        return { success: true, invoiceNumber };
     } catch (error: any) {
         return { success: false, error: error.message || error };
     }
