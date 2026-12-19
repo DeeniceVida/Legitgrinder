@@ -60,7 +60,9 @@ const TaxOrdersPanel: React.FC<{
   onDocDeleted: (id: string) => void;
   /** The health panel asked for this order. */
   focus: TaxFocus;
-}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted, docs, docsReady, paidKeys, refReady, onDocAdded, onDocDeleted, focus }) => {
+  /** Extra boxes under an open order — the advisor's answers about it. */
+  orderExtras?: (order: TaxOrder) => React.ReactNode;
+}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted, docs, docsReady, paidKeys, refReady, onDocAdded, onDocDeleted, focus, orderExtras }) => {
   const [type, setType] = useState<'' | TaxOrderType>('');
   const [status, setStatus] = useState<'' | 'counts' | TaxOrderStatus>('counts');
   const [month, setMonth] = useState('');
@@ -121,6 +123,7 @@ const TaxOrdersPanel: React.FC<{
           onDocAdded={onDocAdded}
           onDocDeleted={onDocDeleted}
           newType={editing.newType}
+          extras={editingOrder && orderExtras ? orderExtras(editingOrder) : null}
           settings={settings}
           canSave={canSave}
           onClose={() => setEditing(null)}
@@ -247,7 +250,8 @@ const OrderEditor: React.FC<{
   onClose: () => void;
   onSave: (row: Partial<TaxOrderRow>) => Promise<void>;
   onDelete: (rowId: string) => Promise<void>;
-}> = ({ order, row, newType, docs, docsReady, paidKeys, refReady, store, onDocAdded, onDocDeleted, settings, canSave, onClose, onSave, onDelete }) => {
+  extras?: React.ReactNode;
+}> = ({ order, row, newType, docs, docsReady, paidKeys, refReady, store, onDocAdded, onDocDeleted, settings, canSave, onClose, onSave, onDelete, extras }) => {
   const fromInvoice = order?.source === 'invoice';
   // The boxes hold what is SAVED in the tax row. On an invoice, an empty box
   // means "keep what the invoice says", and shows the invoice's figure greyed.
@@ -415,6 +419,7 @@ const OrderEditor: React.FC<{
       ) : (
         <p className="text-[11px] text-gray-400 mt-3">Save the order first, then attach its receipts and invoices.</p>
       )}
+      {extras}
 
       {err && <p className="text-[12px] font-bold text-red-600 mt-3">{err}</p>}
       {!canSave && <p className="text-[12px] font-bold text-[#c77700] mt-3">Saving switches on once add_tax_tracker.sql has been run.</p>}

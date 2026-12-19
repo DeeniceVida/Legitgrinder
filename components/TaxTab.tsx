@@ -14,6 +14,7 @@ import {
   fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
   TaxImport, fetchTaxImports, fetchTaxTransactions, createTaxImport, insertTaxTransactions, insertSheetOrders,
   deleteTaxImport, tagTaxTransaction, fillInvoiceRows, fetchTaxShipments, saveTaxShipment, deleteTaxShipment, taxIdentifyReady,
+  TaxAdvice, fetchTaxAdvice, addTaxAdvice, linkTaxAdvice, deleteTaxAdvice, askTaxAdvisor,
 } from '../services/tax';
 import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
@@ -23,6 +24,7 @@ import TaxImportPanel from './TaxImportPanel';
 import TaxTransactionsPanel from './TaxTransactionsPanel';
 import TaxShipmentsPanel from './TaxShipmentsPanel';
 import TaxIdentifyPanel from './TaxIdentifyPanel';
+import TaxAdvisorPanel, { AdviceList } from './TaxAdvisorPanel';
 
 /**
  * Admin → Tax.
@@ -60,6 +62,10 @@ export interface TaxStore {
     Promise<{ txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }>;
   saveShipment: (sh: Omit<TaxShipment, 'id'> & { id?: string }) => Promise<TaxShipment>;
   deleteShipment: (id: string) => Promise<void>;
+  askAdvisor: typeof askTaxAdvisor;
+  addAdvice: (a: Omit<TaxAdvice, 'id' | 'createdAt'>) => Promise<TaxAdvice>;
+  linkAdvice: (id: string, orderKey: string) => Promise<void>;
+  deleteAdvice: (id: string) => Promise<void>;
 }
 
 /** Which record the health panel asked to open; n changes on every click so the same one can be reopened. */
@@ -93,6 +99,10 @@ const TaxTab: React.FC<{
   const [shipmentsReady, setShipmentsReady] = useState(!!demo);
   // Answers to "To identify" arrive with add_tax_identify.sql.
   const [identifyReady, setIdentifyReady] = useState(!!demo);
+  // The advisor's kept answers arrive with add_tax_advice.sql — it answers either way.
+  const [advice, setAdvice] = useState<TaxAdvice[]>([]);
+  const [adviceReady, setAdviceReady] = useState(!!demo);
+  const [askAbout, setAskAbout] = useState<{ key: string; n: number } | null>(null);
 
   useEffect(() => {
     if (demo) return;
@@ -115,6 +125,9 @@ const TaxTab: React.FC<{
       .then(sh => { if (!gone) { setShipments(sh); setShipmentsReady(true); } })
       .catch(() => { /* not set up yet — shipments stay switched off */ });
     taxIdentifyReady().then(ok => { if (!gone) setIdentifyReady(ok); });
+    fetchTaxAdvice()
+      .then(a => { if (!gone) { setAdvice(a); setAdviceReady(true); } })
+      .catch(() => { /* not set up yet — answers aren't kept */ });
     return () => { gone = true; };
   }, [demo]);
 
@@ -178,6 +191,11 @@ const TaxTab: React.FC<{
       }),
       saveShipment: wrap(saveTaxShipment, sh => ({ ...sh, id: sh.id || `local-ship-${Date.now()}` }) as TaxShipment),
       deleteShipment: wrap(deleteTaxShipment, () => undefined),
+      // Demo answers are made up inside the advisor panel; this is never called in demo.
+      askAdvisor: askTaxAdvisor,
+      addAdvice: wrap(addTaxAdvice, a => ({ ...a, id: `local-adv-${Date.now()}`, createdAt: new Date().toISOString() })),
+      linkAdvice: wrap(linkTaxAdvice, () => undefined),
+      deleteAdvice: wrap(deleteTaxAdvice, () => undefined),
     };
   }, [demo]);
 
@@ -403,6 +421,13 @@ const TaxTab: React.FC<{
       <TaxIdentifyPanel orders={orders} txns={txns} settings={settings} year={year} ready={identifyReady && !setupNeeded} store={store}
         onRowSaved={row => setRows(prev => [{ ...(prev.find(r => r.id === row.id) || {}), ...row }, ...prev.filter(r => r.id !== row.id)])} />
 
+      <TaxAdvisorPanel orders={orders} expenses={expenses} settings={settings} summary={y} health={health} year={year}
+        store={store} demo={demo} canSave={!setupNeeded} logReady={adviceReady} advice={advice} askAbout={askAbout}
+        onAdviceAdded={a => setAdvice(prev => [a, ...prev])}
+        onAdviceLinked={(id, key) => setAdvice(prev => prev.map(a => (a.id === id ? { ...a, orderKey: key } : a)))}
+        onAdviceDeleted={id => setAdvice(prev => prev.filter(a => a.id !== id))}
+        onRowSaved={row => setRows(prev => [row, ...prev.filter(r => r.id !== row.id)])} />
+
       <TaxImportPanel orders={orders} settings={settings} imports={imports} ready={importsReady} store={store} onChanged={reloadImported} />
 
       <TaxOrdersPanel
@@ -421,6 +446,19 @@ const TaxTab: React.FC<{
         focus={focus}
         onRowSaved={row => setRows(prev => [row, ...prev.filter(r => r.id !== row.id)])}
         onRowDeleted={id => setRows(prev => prev.filter(r => r.id !== id))}
+        orderExtras={o => {
+          const mine = advice.filter(a => a.orderKey === o.key);
+          return (
+            <div className="mt-4 rounded-xl border border-neutral-100 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[9px] font-black uppercase tracking-widest text-gray-400">Advisor's answers about this order ({mine.length})</p>
+                <button onClick={() => setAskAbout(a => ({ key: o.key, n: (a?.n || 0) + 1 }))}
+                  className="text-[10px] font-black uppercase tracking-wider text-[#3D8593] hover:underline">Ask about this order</button>
+              </div>
+              {mine.length > 0 && <div className="mt-2"><AdviceList items={mine} orders={orders} compact /></div>}
+            </div>
+          );
+        }}
       />
 
       <TaxShipmentsPanel shipments={shipments} orders={orders} year={year} ready={shipmentsReady && docsReady} store={store} ownerPin={ownerPin(settings)}

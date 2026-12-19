@@ -404,3 +404,109 @@ export const deleteTaxShipment = async (id: string): Promise<void> => {
   if (error) fail(error);
   if (files.length) await supabase.storage.from(BUCKET).remove(files);
 };
+
+// --- the advisor (add_tax_advice.sql) ------------------------------------------------
+
+export interface TaxAdvice {
+  id: string;
+  createdAt: string;
+  orderKey: string | null;
+  question: string;
+  answer: string;
+  deal: Record<string, unknown> | null;
+  year: number | null;
+}
+
+const adviceFromDb = (r: any): TaxAdvice => ({
+  id: r.id, createdAt: r.created_at, orderKey: r.order_key || null, question: r.question, answer: r.answer,
+  deal: r.deal || null, year: r.year ?? null,
+});
+
+export const fetchTaxAdvice = async (): Promise<TaxAdvice[]> => {
+  const { data, error } = await supabase.from('tax_advice_log').select('*').order('created_at', { ascending: false }).limit(500);
+  if (error) fail(error);
+  return (data || []).map(adviceFromDb);
+};
+
+export const addTaxAdvice = async (a: Omit<TaxAdvice, 'id' | 'createdAt'>): Promise<TaxAdvice> => {
+  const { data, error } = await supabase.from('tax_advice_log').insert({
+    order_key: a.orderKey, question: a.question.slice(0, 4000), answer: a.answer.slice(0, 60000), deal: a.deal, year: a.year,
+  }).select('*').single();
+  if (error) fail(error);
+  return adviceFromDb(data);
+};
+
+/** Pin an answer to an order after the fact — e.g. a what-if that has just been saved as an order. */
+export const linkTaxAdvice = async (id: string, orderKey: string): Promise<void> => {
+  const { error } = await supabase.from('tax_advice_log').update({ order_key: orderKey }).eq('id', id);
+  if (error) fail(error);
+};
+
+export const deleteTaxAdvice = async (id: string): Promise<void> => {
+  const { error } = await supabase.from('tax_advice_log').delete().eq('id', id);
+  if (error) fail(error);
+};
+
+export type AdvisorEvent =
+  | { t: 'text'; v: string }
+  | { t: 'deal'; v: Record<string, unknown> }
+  | { t: 'status'; v: string }
+  | { t: 'done'; stop: string }
+  | { t: 'error'; v: string };
+
+/**
+ * Ask the advisor (functions/api/tax-advisor.ts). The answer streams in: onEvent
+ * is called for each piece as it arrives. Needs the signed-in admin's session —
+ * the server checks it before spending anything.
+ */
+export const askTaxAdvisor = async (
+  question: string, context: unknown, history: { role: 'user' | 'assistant'; content: string }[],
+  onEvent: (e: AdvisorEvent) => void, signal?: AbortSignal,
+): Promise<void> => {
+  const { data: sess } = await supabase.auth.getSession();
+  const jwt = sess?.session?.access_token;
+  if (!jwt) { onEvent({ t: 'error', v: 'Sign in again — your session has ended.' }); return; }
+  let res: Response;
+  try {
+    res = await fetch('/api/tax-advisor', {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ question, context, history }),
+    });
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return;
+    onEvent({ t: 'error', v: "Couldn't reach the advisor — check the connection." });
+    return;
+  }
+  if (!res.ok || !res.body) {
+    let msg = `The advisor isn't available here (${res.status}).`;
+    try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* not JSON — e.g. local preview has no server functions */ }
+    onEvent({ t: 'error', v: msg });
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let ended = false;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const ev = JSON.parse(line) as AdvisorEvent;
+          if (ev.t === 'done' || ev.t === 'error') ended = true;
+          onEvent(ev);
+        } catch { /* a broken line — skip it */ }
+      }
+    }
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return;
+  }
+  if (!ended) onEvent({ t: 'error', v: 'The answer was cut off — ask again.' });
+};
