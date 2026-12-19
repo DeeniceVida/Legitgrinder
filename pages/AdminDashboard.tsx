@@ -7,7 +7,7 @@ import {
   User, List, Download, Mail, ExternalLink, Filter, MapPin, Truck,
   Activity, DollarSign, Smartphone, History, Image as ImageIcon, Tag, AlignLeft, Check, Printer,
   ShieldCheck, MessageCircle, Youtube, Book, Lock, ScrollText, Star, Building2 as Buildings, Armchair,
-  AlertTriangle, Wallet, Calculator
+  AlertTriangle, Wallet, Calculator, Landmark
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -49,6 +49,7 @@ import { effectiveStock } from '../utils/productPricing';
 import { collectedKES, feeMissing, outstandingKES, sumCollected, sumFeesEarned, sumInvoiced, sumOutstanding } from '../utils/invoiceMoney';
 import { isShopSale, isImportOrder } from '../utils/shopSale';
 import SoldStockTab from '../components/SoldStockTab';
+import TaxTab from '../components/TaxTab';
 import NewSalesAlert from '../components/NewSalesAlert';
 import SupervisorPanel from '../components/SupervisorPanel';
 import { UserGear } from '@phosphor-icons/react';
@@ -165,7 +166,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }));
   }, [products]);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'monitors' | 'invoices' | 'soldstock' | 'products' | 'deliveries' | 'groupbuys' | 'corporate' | 'consultations' | 'bookings' | 'pricelist' | 'content' | 'clients' | 'leads' | 'books' | 'security' | 'adbanners' | 'card'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'tax' | 'monitors' | 'invoices' | 'soldstock' | 'products' | 'deliveries' | 'groupbuys' | 'corporate' | 'consultations' | 'bookings' | 'pricelist' | 'content' | 'clients' | 'leads' | 'books' | 'security' | 'adbanners' | 'card'>('overview');
   /**
    * An invoice on its way to Riders & Deliveries. Carries what we already
    * know so the delivery form opens filled in rather than blank — the item is
@@ -397,6 +398,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const tabs = [
     { id: 'overview', name: 'Dashboard', group: 'Main', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'reports', name: 'Reports', group: 'Main', icon: <Calendar className="w-4 h-4" /> },
+    // What he's on course to owe KRA this year, and the records still missing.
+    { id: 'tax', name: 'Tax', group: 'Main', icon: <Landmark className="w-4 h-4" /> },
     { id: 'clients', name: 'Clients', group: 'Main', icon: <Users className="w-4 h-4" /> },
     { id: 'invoices', name: 'Orders & Invoices', group: 'Main', badge: (newPaidOrderCount + attentionCount) || undefined, icon: <FileText className="w-4 h-4" /> },
     { id: 'products', name: 'Stock', group: 'Main', badge: openEnquiries.length || undefined, icon: <ShoppingBag className="w-4 h-4" /> },
@@ -3367,6 +3370,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {activeTab === 'reports' && <ReportsTab invoices={invoices} clients={clients} />}
+
+        {activeTab === 'tax' && <TaxTab invoices={invoices} products={products} />}
 
         {activeTab === 'monitors' && <MonitorsTab />}
 
