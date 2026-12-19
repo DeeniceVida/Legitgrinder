@@ -88,3 +88,19 @@ export const DEMO_SHIPMENTS: TaxShipment[] = [
     links: [{ orderKey: 'man:demo-stock-pegboards', weightKg: 40 }],
   },
 ];
+
+/**
+ * Made-up sales that don't say who or what — the "To identify" list in the demo.
+ * Kept apart from DEMO_ORDER_ROWS so the demo totals the tests check stay put.
+ */
+export const DEMO_UNCLEAR_ROWS: TaxOrderRow[] = [
+  {
+    id: 'demo-guest-website', date: '2026-12-10', clientName: 'Guest Elite', type: 'STOCK',
+    description: 'Pegboard 60×30 — website checkout', status: 'paid_in_full',
+    salePriceKsh: 5_600, qty: 1, unitLandedCostKsh: 2_100, paymentRef: 'T9990000000001',
+  },
+  {
+    id: 'demo-walkin-unknown', date: '2026-11-21', clientName: 'Walk-in customer', type: 'STOCK',
+    description: '', status: 'paid_in_full', salePriceKsh: 9_450, qty: 1, unitLandedCostKsh: 4_000,
+  },
+];

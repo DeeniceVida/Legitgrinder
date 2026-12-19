@@ -160,6 +160,15 @@ export interface TaxOrder {
   breakdownMissing?: boolean;
   /** Which shipping agent carried it, as the invoice says. */
   shippingAgent?: string;
+  /** Contact the invoice captured — helps him work out who an unclear sale was. */
+  clientPhone?: string;
+  clientEmail?: string;
+  /** His own product (an eBook): the whole amount is his income, there is no supplier. */
+  ownProduct?: boolean;
+  /** What he decided about a sale that didn't say who or what ("To identify"). */
+  identifyStatus?: 'described' | 'linked' | 'personal' | 'refund';
+  /** "Same sale as" this order. */
+  linkedOrderKey?: string;
 }
 
 export interface OrderFigures {
@@ -266,8 +275,14 @@ export const orderFromInvoice = (
     convertedFrom: fx !== 1 ? `${inv.currency} ${n(inv.totalKES).toLocaleString('en-US')}` : undefined,
     paymentRef: inv.paystackReference || undefined,
     shippingAgent: inv.shippingAgent || undefined,
+    clientPhone: inv.clientWhatsapp || undefined,
+    clientEmail: inv.clientEmail || undefined,
     amountPaidKsh: (inv.isPaid ? Math.max(n(inv.totalKES), n(inv.amountPaidKES)) : n(inv.amountPaidKES)) * fx,
   };
+  // An eBook is his own product, sold online: every shilling is his fee, nothing passes through.
+  if (/^\s*eBook:/i.test(inv.productName || '') && !(inv.items || []).length) {
+    return { ...base, ownProduct: true, serviceFeeKsh: total };
+  }
   if (stock) {
     const cost = n(inv.buyingPriceKES) * fx;
     return { ...base, salePriceKsh: total, qty: 1, unitLandedCostKsh: cost > 0 ? cost : null };
@@ -322,6 +337,8 @@ export interface TaxOrderRow {
   customsUnderMyPin?: boolean | null;
   receivedKsh?: number | null;
   importId?: string | null;
+  identifyStatus?: TaxOrder['identifyStatus'] | null;
+  linkedOrderKey?: string | null;
 }
 
 const OVERRIDABLE = [
@@ -329,7 +346,7 @@ const OVERRIDABLE = [
   'itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh',
   'salePriceKsh', 'qty', 'unitLandedCostKsh', 'clientChargeKsh', 'agentChargeKsh',
   'etimsInvoiceNo', 'etimsAmountKsh', 'etimsIssuedAt', 'excluded', 'notes', 'customsUnderMyPin',
-  'receivedKsh', 'importId', 'paymentRef',
+  'receivedKsh', 'importId', 'paymentRef', 'identifyStatus', 'linkedOrderKey',
 ] as const;
 
 /** Lay a row's filled-in fields over an order. Blank fields leave the invoice's value. */
@@ -341,6 +358,8 @@ export const applyRow = (o: TaxOrder, row: TaxOrderRow): TaxOrder => {
   }
   // Figures typed in (or imported from his sheet) fill the gap an invoice left.
   if (['itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'receivedKsh'].some(k => (row as any)[k] != null)) out.breakdownMissing = false;
+  // Personal money, a refund, or a sale already on another order: not income here.
+  if (row.identifyStatus && row.identifyStatus !== 'described') out.excluded = true;
   if (row.type) {
     out.type = row.type;
     out.typeGuessed = false;

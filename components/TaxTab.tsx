@@ -4,7 +4,7 @@ import { Invoice, Product } from '../types';
 import {
   DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear,
 } from '../utils/taxEngine';
-import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_SHIPMENTS, DEMO_TRANSACTIONS } from '../utils/taxDemo';
+import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_SHIPMENTS, DEMO_TRANSACTIONS, DEMO_UNCLEAR_ROWS } from '../utils/taxDemo';
 import type { TaxShipment } from '../utils/taxShipments';
 import { TaxTransaction, TxnTag, guessExpenseCategory } from '../utils/taxImport';
 import { recordsHealth, headlineCount, paidOrderKeys, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
@@ -13,7 +13,7 @@ import {
   fetchTaxExpenses, saveTaxExpense, deleteTaxExpense,
   fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
   TaxImport, fetchTaxImports, fetchTaxTransactions, createTaxImport, insertTaxTransactions, insertSheetOrders,
-  deleteTaxImport, tagTaxTransaction, fillInvoiceRows, fetchTaxShipments, saveTaxShipment, deleteTaxShipment,
+  deleteTaxImport, tagTaxTransaction, fillInvoiceRows, fetchTaxShipments, saveTaxShipment, deleteTaxShipment, taxIdentifyReady,
 } from '../services/tax';
 import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
@@ -22,6 +22,7 @@ import TaxSettingsPanel from './TaxSettingsPanel';
 import TaxImportPanel from './TaxImportPanel';
 import TaxTransactionsPanel from './TaxTransactionsPanel';
 import TaxShipmentsPanel from './TaxShipmentsPanel';
+import TaxIdentifyPanel from './TaxIdentifyPanel';
 
 /**
  * Admin → Tax.
@@ -71,7 +72,7 @@ const TaxTab: React.FC<{
   demo?: boolean;
 }> = ({ invoices, products, demo }) => {
   const [settings, setSettings] = useState<TaxSettings>(DEFAULT_TAX_SETTINGS);
-  const [rows, setRows] = useState<TaxOrderRow[]>(demo ? DEMO_ORDER_ROWS : []);
+  const [rows, setRows] = useState<TaxOrderRow[]>(demo ? [...DEMO_ORDER_ROWS, ...DEMO_UNCLEAR_ROWS] : []);
   const [expenses, setExpenses] = useState<TaxExpense[]>(demo ? DEMO_EXPENSES : []);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -90,6 +91,8 @@ const TaxTab: React.FC<{
   const [shipments, setShipments] = useState<TaxShipment[]>(demo ? DEMO_SHIPMENTS : []);
   // Shipments arrive with add_tax_shipments.sql — until then the rest keeps working.
   const [shipmentsReady, setShipmentsReady] = useState(!!demo);
+  // Answers to "To identify" arrive with add_tax_identify.sql.
+  const [identifyReady, setIdentifyReady] = useState(!!demo);
 
   useEffect(() => {
     if (demo) return;
@@ -111,6 +114,7 @@ const TaxTab: React.FC<{
     fetchTaxShipments()
       .then(sh => { if (!gone) { setShipments(sh); setShipmentsReady(true); } })
       .catch(() => { /* not set up yet — shipments stay switched off */ });
+    taxIdentifyReady().then(ok => { if (!gone) setIdentifyReady(ok); });
     return () => { gone = true; };
   }, [demo]);
 
@@ -387,6 +391,9 @@ const TaxTab: React.FC<{
       </>)}
 
       <TaxHealthPanel flags={health} year={year} before={healthBefore} onOpen={ref => setFocus(f => ({ ref, n: (f?.n || 0) + 1 }))} />
+
+      <TaxIdentifyPanel orders={orders} txns={txns} settings={settings} year={year} ready={identifyReady && !setupNeeded} store={store}
+        onRowSaved={row => setRows(prev => [{ ...(prev.find(r => r.id === row.id) || {}), ...row }, ...prev.filter(r => r.id !== row.id)])} />
 
       <TaxImportPanel orders={orders} settings={settings} imports={imports} ready={importsReady} store={store} onChanged={reloadImported} />
 

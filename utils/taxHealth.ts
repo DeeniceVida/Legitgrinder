@@ -3,6 +3,7 @@ import {
 } from './taxEngine';
 import type { TaxTransaction } from './taxImport';
 import { TaxShipment, shipmentPapers } from './taxShipments';
+import { needsIdentifying, linkedPaymentKeys } from './taxIdentify';
 
 /**
  * Records health — the "don't get bitten" panel (build spec §5.3, reworked by
@@ -149,14 +150,16 @@ export const recordsHealth = (
   txns: TaxTransaction[] = [], shipments: TaxShipment[] = [],
 ): HealthFlag[] => {
   const inYear = orders.filter(o => o.date.startsWith(`${year}-`) && !o.excluded);
-  const live = inYear.filter(o => statusCounts(o.status));
+  const allLive = inYear.filter(o => statusCounts(o.status));
+  // Sales that don't say who or what wait in "To identify" — no paperwork chased until he knows.
+  const live = allLive.filter(o => !needsIdentifying(o));
   const exp = expenses.filter(e => e.date.startsWith(`${year}-`));
   const hasDoc = (pred: (d: TaxDocument) => boolean) => docs.some(pred);
-  const paid = paidOrderKeys(txns);
+  const paid = new Set([...paidOrderKeys(txns), ...linkedPaymentKeys(orders)]);
 
-  const noEtims = live.filter(o => !o.etimsInvoiceNo && o.date >= s.etimsStartDate);
+  const noEtims = allLive.filter(o => !o.etimsInvoiceNo && o.date >= s.etimsStartDate);
 
-  const fullAmount = live.filter(o => {
+  const fullAmount = allLive.filter(o => {
     if (!o.etimsInvoiceNo || o.type === 'STOCK' || !s.treatDisbursementsAsPassThrough) return false;
     return (o.etimsAmountKsh || 0) > orderFigures(o, s).income + 1;
   });
@@ -171,7 +174,7 @@ export const recordsHealth = (
 
   const niceToHave = live.filter(o => {
     const groups = NICE_TO_HAVE_DOCS[o.type];
-    if (!groups) return false;
+    if (!groups || o.ownProduct) return false;
     const kinds = kindsFor(o, docs, paid);
     return groups.some(g => !g.some(k => kinds.has(k)));
   });
@@ -188,7 +191,7 @@ export const recordsHealth = (
   const cancelledNoCredit = inYear.filter(o => o.status === 'cancelled' && o.etimsInvoiceNo
     && !hasDoc(d => d.orderKey === o.key && d.kind === 'credit_note'));
 
-  const noCostOrFee = live.filter(o => { const f = orderFigures(o, s); return f.costMissing || f.feeMissing; });
+  const noCostOrFee = allLive.filter(o => { const f = orderFigures(o, s); return f.costMissing || f.feeMissing; });
 
   const yearTxns = txns.filter(t => t.date.startsWith(`${year}-`));
   const untagged = yearTxns.filter(t => !t.tag);

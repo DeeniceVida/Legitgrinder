@@ -49,6 +49,7 @@ const ORDER_COLS: [keyof TaxOrderRow, string][] = [
   ['etimsInvoiceNo', 'etims_invoice_no'], ['etimsAmountKsh', 'etims_amount_ksh'], ['etimsIssuedAt', 'etims_issued_at'],
   ['excluded', 'excluded'], ['notes', 'notes'], ['customsUnderMyPin', 'customs_under_my_pin'],
   ['receivedKsh', 'received_ksh'], ['importId', 'import_id'], ['paymentRef', 'payment_ref'],
+  ['identifyStatus', 'identify_status'], ['linkedOrderKey', 'linked_order_key'],
 ];
 const NUMERIC = new Set(['item_cost_ksh', 'passthrough_shipping_ksh', 'service_fee_ksh', 'personal_fee_ksh',
   'sale_price_ksh', 'qty', 'unit_landed_cost_ksh', 'client_charge_ksh', 'agent_charge_ksh', 'etims_amount_ksh', 'received_ksh']);
@@ -86,6 +87,12 @@ export const saveTaxOrderRow = async (row: Partial<TaxOrderRow>): Promise<TaxOrd
   const { data, error } = await q;
   if (error) fail(error);
   return rowFromDb(data);
+};
+
+/** Has add_tax_identify.sql run? (Answers to "To identify" need its two columns.) */
+export const taxIdentifyReady = async (): Promise<boolean> => {
+  const { error } = await supabase.from('tax_orders').select('identify_status, linked_order_key').limit(1);
+  return !error;
 };
 
 export const deleteTaxOrderRow = async (id: string): Promise<void> => {
