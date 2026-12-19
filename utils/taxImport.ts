@@ -81,7 +81,7 @@ const text = (v: Cell) => (v == null ? '' : String(v).trim());
 // ---------------------------------------------------------------------------
 
 export type StatementField = 'date' | 'description' | 'reference' | 'moneyIn' | 'moneyOut' | 'amount' | 'balance' | 'status';
-export type SheetField = 'date' | 'invoiceNo' | 'client' | 'description' | 'received' | 'cost' | 'fee' | 'type';
+export type SheetField = 'date' | 'invoiceNo' | 'client' | 'description' | 'received' | 'cost' | 'fee' | 'type' | 'reference';
 export type Mapping<F extends string> = Partial<Record<F, number>>;
 
 export const STATEMENT_FIELDS: { key: StatementField; label: string; hint: string }[] = [
@@ -104,6 +104,7 @@ export const SHEET_FIELDS: { key: SheetField; label: string; hint: string }[] = 
   { key: 'cost', label: 'Cost', hint: 'Buying price + shipping you paid out' },
   { key: 'fee', label: 'Your fee / profit', hint: 'Optional — if the sheet has its own column' },
   { key: 'type', label: 'Type', hint: 'Optional — words like agent / stock / shipping' },
+  { key: 'reference', label: 'Payment code', hint: 'Optional — M-Pesa / bank code: proof the client paid' },
 ];
 
 const STATEMENT_GUESS: [StatementField, RegExp][] = [
@@ -119,7 +120,8 @@ const STATEMENT_GUESS: [StatementField, RegExp][] = [
 
 const SHEET_GUESS: [SheetField, RegExp][] = [
   ['date', /date/i],
-  ['invoiceNo', /invoice|inv\.?\s*no|receipt/i],
+  ['invoiceNo', /invoice|inv\.?\s*no/i],
+  ['reference', /m-?pesa|payment (code|ref)|transaction (code|id)|^code$|^ref(erence)?$|receipt/i],
   ['client', /client|customer|name/i],
   ['cost', /cost|buying|purchase|supplier/i],
   ['fee', /fee|profit|margin|commission/i],
@@ -365,14 +367,51 @@ export interface SheetRowPreview {
   order: Omit<TaxOrderRow, 'id'> & { importFingerprint: string };
   invoiceNo: string;
   costMissing: boolean;
-  /** Already in the dashboard — skipped unless he says otherwise. */
+  /** Already in the dashboard, complete — skipped unless he says otherwise. */
   duplicateOf?: string;
+  /**
+   * Already in the dashboard, but the invoice is missing what this row has —
+   * the cost and fee, or the payment code. Importing fills the invoice in
+   * rather than adding a second order.
+   */
+  fill?: SheetFill;
 }
+
+/** How sure the match to a dashboard invoice is. Low ones wait for his tick. */
+export type MatchConfidence = 'high' | 'medium' | 'low';
+
+export interface SheetFill {
+  /** The dashboard order being filled in ('inv:…'). */
+  orderKey: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  /** His existing tax row for that invoice, if any (it is updated, not replaced). */
+  rowId?: string;
+  patch: Partial<TaxOrderRow>;
+  confidence: MatchConfidence;
+  /** In words: "invoice no. matches", "same date, amount and client"… */
+  matchedOn: string;
+  /** What gets filled: "cost & fee", "payment code". */
+  fills: string[];
+}
+
+/** The figures a sheet row gives, laid out for an order of this type. */
+const figuresFor = (type: TaxOrderType, received: number, cost: number | null, fee: number | null): Partial<TaxOrderRow> | null => {
+  const hasCost = cost != null && cost > 0, hasFee = fee != null && fee > 0;
+  if (type === 'STOCK') return hasCost ? { unitLandedCostKsh: cost } : null;
+  if (type === 'SHIPPING_ONLY') return hasCost ? { clientChargeKsh: received, agentChargeKsh: cost }
+    : hasFee ? { clientChargeKsh: received, agentChargeKsh: received - (fee as number) } : null;
+  // The sheet's cost is all-in (goods + shipping), so shipping is not counted twice.
+  if (hasFee) return { serviceFeeKsh: fee, itemCostKsh: Math.max(0, received - (fee as number)), passthroughShippingKsh: 0 };
+  if (hasCost) return { itemCostKsh: Math.min(cost as number, received), serviceFeeKsh: Math.max(0, received - (cost as number)), passthroughShippingKsh: 0 };
+  return null;
+};
 
 const typeFrom = (v: string, fallback: TaxOrderType): TaxOrderType =>
   /ship/i.test(v) ? 'SHIPPING_ONLY' : /stock|shop|own/i.test(v) ? 'STOCK' : /agent|sourc|import|order/i.test(v) ? 'AGENT' : fallback;
 
 const normInv = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const PASS = { treatDisbursementsAsPassThrough: true };
 
 /**
  * Each row of his own invoice sheet becomes an order. Where a cost is
@@ -388,6 +427,7 @@ export const rowsToSheetOrders = (
   const skipped: Skipped[] = [];
   const cell = (row: Cell[], f: SheetField) => (map[f] == null ? undefined : row[map[f] as number]);
   const byInvoice = new Map(existing.filter(o => o.invoiceNumber).map(o => [normInv(o.invoiceNumber!), o]));
+  const used = new Set<string>();
   for (let r = headerRow + 1; r < grid.length; r++) {
     const row = grid[r] || [];
     if (row.every(c => text(c) === '')) continue;
@@ -427,13 +467,41 @@ export const rowsToSheetOrders = (
       costMissing = true;
     }
 
-    // Already in the dashboard? Same invoice number, or same day-ish, amount and client.
+    const reference = text(cell(row, 'reference'));
+    if (reference) order.paymentRef = reference;
+
+    // Already in the dashboard? Same invoice number (sure), or same day-ish and
+    // amount — with the same client (fairly sure) or no client on the sheet (check it).
     let dup: TaxOrder | undefined = invoiceNo ? byInvoice.get(normInv(invoiceNo)) : undefined;
-    if (!dup) dup = existing.find(o => o.source === 'invoice'
-      && Math.abs(dayNo(o.date) - dayNo(date)) <= 3
-      && Math.abs(orderFigures(o, { treatDisbursementsAsPassThrough: true }).grossTurnover - received) <= 1
-      && (!client || norm(o.clientName).split(' ')[0] === norm(client).split(' ')[0]));
-    rows.push({ row: r + 1, order, invoiceNo, costMissing, duplicateOf: dup ? (dup.invoiceNumber || dup.key) : undefined });
+    let confidence: MatchConfidence = 'high';
+    let matchedOn = 'invoice number matches';
+    if (!dup) {
+      // The closest date wins, and an invoice already matched by an earlier row is not matched again.
+      dup = existing.filter(o => o.source === 'invoice' && !used.has(o.key)
+        && Math.abs(dayNo(o.date) - dayNo(date)) <= 3
+        && Math.abs(orderFigures(o, PASS).grossTurnover - received) <= 1
+        && (!client || norm(o.clientName).split(' ')[0] === norm(client).split(' ')[0]))
+        .sort((a, b) => Math.abs(dayNo(a.date) - dayNo(date)) - Math.abs(dayNo(b.date) - dayNo(date)))[0];
+      confidence = client ? 'medium' : 'low';
+      matchedOn = client ? 'same date, amount and client' : 'same date and amount — no client name to check';
+    }
+    if (dup) used.add(dup.key);
+    let fill: SheetFill | undefined;
+    if (dup && dup.invoiceId) {
+      const f = orderFigures(dup, PASS);
+      const typeCol = text(cell(row, 'type'));
+      const figs = (f.costMissing || f.feeMissing) ? figuresFor(typeCol ? type : dup.type, received, cost, fee) : null;
+      const needsRef = !dup.paymentRef && !!reference;
+      if (figs || needsRef) {
+        fill = {
+          orderKey: dup.key, invoiceId: dup.invoiceId, invoiceNumber: dup.invoiceNumber || dup.key, rowId: dup.rowId,
+          patch: { ...(figs || {}), ...(typeCol && type !== dup.type ? { type } : {}), ...(needsRef ? { paymentRef: reference } : {}) },
+          confidence, matchedOn,
+          fills: [...(figs ? [type === 'STOCK' ? 'buying price' : 'cost & fee'] : []), ...(needsRef ? ['payment code'] : [])],
+        };
+      }
+    }
+    rows.push({ row: r + 1, order, invoiceNo, costMissing, fill, duplicateOf: dup && !fill ? (dup.invoiceNumber || dup.key) : undefined });
   }
   return { rows, skipped };
 };

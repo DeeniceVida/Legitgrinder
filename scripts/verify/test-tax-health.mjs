@@ -1,6 +1,7 @@
 /**
- * Records health (build spec §5.3): each check fires on the case it is for,
- * and stays quiet on the cases next to it. Pure — touches nothing.
+ * Records health (build spec §5.3 + the paperwork change request): each check
+ * fires on the case it is for, stays quiet on the cases next to it, and has
+ * the right severity. Pure — touches nothing.
  *
  * Bundle first (same bundle as test-tax-engine.mjs):
  *   npx esbuild scripts/verify/tax-entry.ts --bundle --format=esm --platform=neutral \
@@ -8,7 +9,7 @@
  *   node scripts/verify/test-tax-health.mjs
  */
 import {
-  DEFAULT_TAX_SETTINGS as S, orderFromRow, orderFromInvoice, applyRow, recordsHealth, docHealth,
+  DEFAULT_TAX_SETTINGS as S, orderFromRow, orderFromInvoice, applyRow, recordsHealth, docHealth, headlineCount, paidOrderKeys,
   DEMO_ORDER_ROWS, DEMO_EXPENSES, DEMO_DOCUMENTS,
 } from './taxEngine.built.mjs';
 
@@ -23,8 +24,22 @@ const keys = (flags, id) => flag(flags, id).items.map(i => i.ref.key || i.ref.id
 const orders = DEMO_ORDER_ROWS.map(orderFromRow);
 const H = recordsHealth(orders, DEMO_EXPENSES, DEMO_DOCUMENTS, S, 2026);
 
-check('every §5.3 check is present', ['no_etims', 'etims_full_amount', 'missing_docs', 'import_no_customs',
-  'expense_unverified', 'untagged', 'cancelled_no_credit_note', 'missing_cost'].every(id => flag(H, id)));
+check('every check is present', ['missing_cost', 'no_payment_record', 'no_etims', 'etims_full_amount', 'cancelled_no_credit_note',
+  'income_no_order', 'missing_docs', 'expense_unverified', 'untagged', 'supplier_receipt', 'agent_etims'].every(id => flag(H, id)));
+check('customs under his PIN is never asked for', !flag(H, 'import_no_customs')
+  && !H.some(f => /customs/i.test(f.title)));
+{
+  const sev = Object.fromEntries(H.map(f => [f.id, f.severity]));
+  check('critical = the checks that change the tax figures',
+    ['missing_cost', 'no_payment_record', 'no_etims', 'etims_full_amount', 'cancelled_no_credit_note', 'income_no_order'].every(id => sev[id] === 'critical'), sev);
+  check('important = the checks that weaken a cost claim', ['missing_docs', 'expense_unverified', 'untagged'].every(id => sev[id] === 'important'), sev);
+  check('optional = supplier receipts and agent eTIMS', sev.supplier_receipt === 'optional' && sev.agent_etims === 'optional', sev);
+  const counted = H.filter(f => !f.pending && f.severity !== 'optional').reduce((t, f) => t + f.items.length, 0);
+  check('headline counts critical + important only', headlineCount(H) === counted, { headline: headlineCount(H), counted });
+  const bare = recordsHealth(orders, DEMO_EXPENSES, [], S, 2026);
+  check('nice-to-haves never add to the headline', flag(bare, 'supplier_receipt').items.length === 1
+    && headlineCount(bare) === bare.filter(f => !f.pending && f.severity !== 'optional').reduce((t, f) => t + f.items.length, 0));
+}
 
 // eTIMS
 check('pegboards (dated on the eTIMS day, with an eTIMS no.) are not flagged',
@@ -56,36 +71,49 @@ check('sales before eTIMS registration are not flagged for eTIMS',
 {
   const machine = orders.find(o => o.key === 'man:demo-agent-machine');
   const h = docHealth(machine, DEMO_DOCUMENTS);
-  check('machine order: has 2 of 3 documents', h.have === 2 && h.required === 3, h);
-  check('machine order: missing the proof of payment', h.missing.length === 1 && /proof/i.test(h.missing[0]), h.missing);
-  const withProof = docHealth(machine, [...DEMO_DOCUMENTS,
-    { id: 'p', orderKey: machine.key, kind: 'card_or_bank_proof', uploadedAt: '' }]);
-  check('adding proof of payment completes it', withProof.missing.length === 0);
-  const fromInvoice = orderFromInvoice({ id: 'i', invoiceNumber: 'LG1', clientName: 'X', productName: 'Y',
-    isPaid: true, paymentStatus: 'Paid', totalKES: 30000, createdAt: '2026-05-01T10:00:00Z',
-    deliveryNote: 'Sold off the shelf — paid outside the website.' }, [], S);
-  check('an invoice made in the dashboard counts as the client invoice', docHealth(fromInvoice, []).missing.length === 0);
-  const fabric = orders.find(o => o.key === 'man:demo-shipping-fabric');
-  check('shipping-only accepts an agent eTIMS OR a supplier receipt',
-    docHealth(fabric, [{ id: 'c', orderKey: fabric.key, kind: 'client_invoice', uploadedAt: '' },
-      { id: 'a', orderKey: fabric.key, kind: 'supplier_receipt', uploadedAt: '' }]).missing.length === 0);
-  check('a document on one order does not count for another',
-    docHealth(fabric, DEMO_DOCUMENTS).missing.length === 2, docHealth(fabric, DEMO_DOCUMENTS));
-  check('cancelled orders are not asked for paperwork', !keys(H, 'missing_docs').includes('man:demo-cancelled-monitor'));
+  check('agent order needs 2 things: client invoice + proof the client paid', h.required === 2, h);
+  check('machine order: has its invoice, missing only the payment proof', h.have === 1 && h.missing.length === 1 && /client paid/i.test(h.missing[0]), h.missing);
+  check('a supplier receipt is NOT required for an agent order',
+    !docHealth(machine, []).missing.some(m => /supplier/i.test(m)), docHealth(machine, []).missing);
+  const uploaded = docHealth(machine, [...DEMO_DOCUMENTS, { id: 'p', orderKey: machine.key, kind: 'client_payment_proof', uploadedAt: '' }]);
+  check('uploading proof the client paid completes it', uploaded.missing.length === 0 && uploaded.paid);
+  const linked = paidOrderKeys([{ id: 't', date: '2026-11-05', amountKsh: 1_010_000, direction: 'in', channel: 'bank_kes', description: '',
+    tag: 'business_income', orderKey: machine.key, fingerprint: 'x' }]);
+  check('a Till / bank line linked to the order is proof it was paid', docHealth(machine, DEMO_DOCUMENTS, linked).paid);
+  check('an untagged or money-out line is not', !paidOrderKeys([{ id: 't', date: '2026-11-05', amountKsh: 5, direction: 'out', channel: 'till',
+    description: '', tag: 'business_expense', orderKey: machine.key, fingerprint: 'x' }]).has(machine.key));
+
+  const inv = { id: 'i', invoiceNumber: 'LG1', clientName: 'X', productName: 'Y', isPaid: true, paymentStatus: 'Paid', totalKES: 30000,
+    createdAt: '2026-05-01T10:00:00Z', items: [{ name: 'Item', priceKES: 25000, quantity: 1 }, { name: 'Service fee', priceKES: 5000, quantity: 1 }] };
+  const withCode = orderFromInvoice({ ...inv, paystackReference: 'TLK3ABCD12' }, [], S);
+  check('an invoice made in the dashboard counts as the client invoice, and its M-Pesa code as the payment',
+    docHealth(withCode, []).missing.length === 0, docHealth(withCode, []));
+  const noCode = orderFromInvoice(inv, [], S);
+  check('…without a code, only the payment proof is missing', docHealth(noCode, []).missing.length === 1 && !docHealth(noCode, []).paid);
+  const hp = recordsHealth([noCode, withCode], [], [], S, 2026);
+  check('a paid invoice with no code is a critical "no payment record"', keys(hp, 'no_payment_record').join() === 'inv:i'
+    && /paste it there/.test(flag(hp, 'no_payment_record').items[0].detail), keys(hp, 'no_payment_record'));
+  check('…and NOT also listed as missing paperwork', keys(hp, 'missing_docs').length === 0);
+
+  const sale = orderFromRow({ id: 'sale', date: '2026-06-01', type: 'STOCK', status: 'paid_in_full', salePriceKsh: 30000, unitLandedCostKsh: 11740 });
+  check('a stock sale needs only the sale record (the payment)', docHealth(sale, []).required === 1);
+  check('…no per-sale supplier or stock paperwork', !recordsHealth([sale], [], [], S, 2026)
+    .some(f => f.id !== 'no_payment_record' && f.items.some(i => i.ref.key === 'man:sale')));
+
+  const typedIn = orders.find(o => o.key === 'man:demo-shipping-fabric');
+  check('an order typed in by hand with no invoice is "no client invoice" (important)',
+    keys(H, 'missing_docs').includes(typedIn.key) && /Client invoice/.test(flag(H, 'missing_docs').items.find(i => i.ref.key === typedIn.key).detail));
+  const fromSheet = { ...typedIn, key: 'man:sheet', importId: 'imp1' };
+  check('a row from his own invoice sheet counts as having its invoice', !docHealth(fromSheet, []).missing.some(m => /invoice/i.test(m)));
+  check('a document on one order does not count for another', docHealth(typedIn, DEMO_DOCUMENTS).missing.length === 2, docHealth(typedIn, DEMO_DOCUMENTS));
+  check('cancelled orders are not asked for paperwork', !keys(H, 'missing_docs').includes('man:demo-cancelled-monitor')
+    && !keys(H, 'no_payment_record').includes('man:demo-cancelled-monitor'));
+  check('supplier receipt is a nice-to-have for agent orders only', keys(H, 'supplier_receipt').join() === 'man:demo-agent-machine' || keys(H, 'supplier_receipt').length === 0, keys(H, 'supplier_receipt'));
 }
 
-// Imports / customs
-check('agent import with no customs record and no agent eTIMS is flagged', keys(H, 'import_no_customs').includes('man:demo-agent-machine'));
-check('stock sales are not flagged per sale (the import belongs to the purchase)', !keys(H, 'import_no_customs').includes('man:demo-stock-pegboards'));
-check('pegboard freight expense with no customs record is flagged', keys(H, 'import_no_customs').includes('demo-pegboard-freight'));
-{
-  const machine = orders.find(o => o.key === 'man:demo-agent-machine');
-  const cleared = applyRow(machine, { id: 'demo-agent-machine', customsUnderMyPin: true });
-  check('cleared under his PIN → not flagged',
-    recordsHealth([cleared], [], [], S, 2026).find(f => f.id === 'import_no_customs').items.length === 0);
-  const withAgentEtims = recordsHealth([machine], [], [{ id: 'x', orderKey: machine.key, kind: 'agent_etims_invoice', uploadedAt: '' }], S, 2026);
-  check('an agent eTIMS invoice clears the import flag', withAgentEtims.find(f => f.id === 'import_no_customs').items.length === 0);
-}
+// Agent eTIMS on freight is optional, never on orders
+check('pegboard freight expense with no agent eTIMS is a nice-to-have', keys(H, 'agent_etims').includes('demo-pegboard-freight'));
+check('…and agent orders are never asked for customs or agent eTIMS', !keys(H, 'agent_etims').some(k => String(k).startsWith('man:')));
 
 // Expenses
 check('unverified overheads are listed: airtime and packaging',
@@ -106,6 +134,13 @@ check('a credit note clears it', recordsHealth(orders, DEMO_EXPENSES,
   check('stock sale with no cost and agent order with no fee are both listed',
     keys(h, 'missing_cost').includes('man:nc') && keys(h, 'missing_cost').includes('man:nf'), keys(h, 'missing_cost'));
   check('complete orders are not listed', !keys(h, 'missing_cost').includes('man:demo-stock-pegboards'));
+  const totalOnly = orderFromInvoice({ id: 't1', invoiceNumber: 'T1', clientName: 'X', isPaid: true, paymentStatus: 'Paid', totalKES: 66900,
+    createdAt: '2026-03-02T10:00:00Z', items: [] }, [], S);
+  const ht = recordsHealth([totalOnly], [], [], S, 2026);
+  check('an invoice with only a total says so, and that it counts as KES 0 income',
+    /only the total \(KES 66,900\)/.test(flag(ht, 'missing_cost').items[0].detail), flag(ht, 'missing_cost').items[0].detail);
+  const filled = applyRow(totalOnly, { id: 'r', serviceFeeKsh: 5000 });
+  check('…and once a fee is filled in it drops off', recordsHealth([filled], [], [], S, 2026).find(f => f.id === 'missing_cost').items.length === 0);
 }
 
 // Untagged transactions wait on Phase 3

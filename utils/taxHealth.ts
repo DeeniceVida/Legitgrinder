@@ -4,26 +4,36 @@ import {
 import type { TaxTransaction } from './taxImport';
 
 /**
- * Records health — the "don't get bitten" panel (build spec §5.3).
+ * Records health — the "don't get bitten" panel (build spec §5.3, reworked by
+ * the paperwork change request).
  *
- * From 2026 KRA checks every return against eTIMS sales, withholding
- * certificates and customs import records, and only accepts costs backed by an
- * eTIMS invoice carrying his PIN. Each check below is one way a return can be
- * questioned; each lists the exact orders or expenses to fix. Pure: no
- * database, no React — scripts/verify/test-tax-health.mjs checks it.
+ * Each check is one way a return can be questioned, and lists the exact
+ * orders, expenses or payments to fix. Every check has a severity:
+ *
+ *   critical   changes the tax figures (a sale with no payment record, no
+ *              eTIMS after registration, no cost or fee recorded…)
+ *   important  weakens a cost claim (an expense with no eTIMS + his PIN…)
+ *   optional   nice to have — hidden unless he asks (supplier receipts where
+ *              his own invoice already shows the breakdown…)
+ *
+ * The headline count is critical + important only. Customs records under his
+ * PIN are never asked for: his agent clears goods in their own name.
+ *
+ * Pure: no database, no React — scripts/verify/test-tax-health.mjs checks it.
  */
 
 export type DocumentKind =
   'client_invoice' | 'proforma' | 'etims_invoice' | 'supplier_receipt' | 'card_or_bank_proof' |
-  'agent_etims_invoice' | 'delivery_note' | 'credit_note';
+  'agent_etims_invoice' | 'delivery_note' | 'credit_note' | 'client_payment_proof';
 
 export const DOCUMENT_KINDS: DocumentKind[] = [
-  'client_invoice', 'proforma', 'etims_invoice', 'supplier_receipt', 'card_or_bank_proof',
+  'client_invoice', 'client_payment_proof', 'proforma', 'etims_invoice', 'supplier_receipt', 'card_or_bank_proof',
   'agent_etims_invoice', 'delivery_note', 'credit_note'];
 
 export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
-  client_invoice: 'Client invoice', proforma: 'Proforma', etims_invoice: 'eTIMS invoice',
-  supplier_receipt: 'Supplier receipt', card_or_bank_proof: 'Card / bank proof of payment',
+  client_invoice: 'Client invoice', client_payment_proof: 'Proof the client paid (M-Pesa / bank)',
+  proforma: 'Proforma', etims_invoice: 'eTIMS invoice',
+  supplier_receipt: 'Supplier receipt', card_or_bank_proof: 'Card / bank proof you paid the supplier',
   agent_etims_invoice: "Agent's eTIMS invoice", delivery_note: 'Delivery note', credit_note: 'Credit note',
 };
 
@@ -42,38 +52,66 @@ export interface TaxDocument {
 }
 
 /**
- * The paperwork each kind of order should have. Each inner list is "any one of
- * these". STOCK asks only for the client invoice here: the supplier receipts
- * for his own stock belong to the purchase (an expense), not to each sale.
+ * The paperwork each kind of order MUST have. Each inner list is "any one of
+ * these".
+ *
+ *  - AGENT / SHIPPING_ONLY: his client invoice (it shows buying price,
+ *    shipping and fee) and proof the client paid.
+ *  - STOCK: only the sale record — the payment. The supplier and shipment
+ *    paperwork belongs to the stock batch, never to each sale.
+ *
+ * Proof the client paid is the M-Pesa / bank code on the invoice, a Till or
+ * bank statement line linked to the order, or an uploaded proof.
  */
 export const REQUIRED_DOCS: Record<TaxOrderType, DocumentKind[][]> = {
-  AGENT: [['client_invoice'], ['supplier_receipt'], ['card_or_bank_proof']],
-  STOCK: [['client_invoice']],
-  SHIPPING_ONLY: [['client_invoice'], ['agent_etims_invoice', 'supplier_receipt']],
+  AGENT: [['client_invoice'], ['client_payment_proof']],
+  STOCK: [['client_payment_proof']],
+  SHIPPING_ONLY: [['client_invoice'], ['client_payment_proof']],
 };
 
-export interface DocHealth { required: number; have: number; missing: string[] }
+/** Good to keep, never counted as missing. */
+export const NICE_TO_HAVE_DOCS: Partial<Record<TaxOrderType, DocumentKind[][]>> = {
+  AGENT: [['supplier_receipt', 'card_or_bank_proof']],
+};
 
-/** An invoice raised in this dashboard IS the client invoice — nothing to upload for it. */
-export const docHealth = (o: TaxOrder, docs: TaxDocument[]): DocHealth => {
+export interface DocHealth { required: number; have: number; missing: string[]; paid: boolean }
+
+/** Orders that a Till / bank line has been linked to — that line is the proof the client paid. */
+export const paidOrderKeys = (txns: TaxTransaction[]): Set<string> =>
+  new Set(txns.filter(t => t.direction === 'in' && t.orderKey
+    && (t.tag === 'business_income' || t.tag === 'client_disbursement')).map(t => t.orderKey as string));
+
+const kindsFor = (o: TaxOrder, docs: TaxDocument[], paid: Set<string>) => {
   const kinds = new Set(docs.filter(d => d.orderKey === o.key).map(d => d.kind));
-  if (o.source === 'invoice') kinds.add('client_invoice');
+  // An invoice raised in this dashboard IS the client invoice; so is a row of his own invoice sheet.
+  if (o.source === 'invoice' || o.importId) kinds.add('client_invoice');
+  if ((o.paymentRef && o.paymentRef.trim()) || paid.has(o.key)) kinds.add('client_payment_proof');
+  return kinds;
+};
+
+export const docHealth = (o: TaxOrder, docs: TaxDocument[], paid: Set<string> = new Set()): DocHealth => {
+  const kinds = kindsFor(o, docs, paid);
   const groups = REQUIRED_DOCS[o.type];
   const missing = groups.filter(g => !g.some(k => kinds.has(k))).map(g => g.map(k => DOCUMENT_LABEL[k]).join(' or '));
-  return { required: groups.length, have: groups.length - missing.length, missing };
+  return { required: groups.length, have: groups.length - missing.length, missing, paid: kinds.has('client_payment_proof') };
 };
 
 export type HealthRef = { kind: 'order'; key: string } | { kind: 'expense'; id: string } | { kind: 'transaction'; id: string };
 export interface HealthItem { ref: HealthRef; label: string; detail: string }
+export type HealthSeverity = 'critical' | 'important' | 'optional';
 export interface HealthFlag {
   id: string;
   title: string;
   why: string;
-  tone: 'bad' | 'warn';
+  severity: HealthSeverity;
   items: HealthItem[];
   /** Set when the check can't run yet, saying what it waits on. */
   pending?: string;
 }
+
+/** The number at the top of the panel: critical + important. Optional never counts. */
+export const headlineCount = (flags: HealthFlag[]) =>
+  flags.filter(f => !f.pending && f.severity !== 'optional').reduce((t, f) => t + f.items.length, 0);
 
 const money = (n: number) => `KES ${Math.round(n).toLocaleString('en-US')}`;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -90,6 +128,15 @@ const CHANNEL_NAME: Record<string, string> = { till: 'Till', bank_kes: 'I&M KES'
 
 const IMPORT_CATEGORIES = new Set(['goods_import', 'freight_clearance']);
 
+/** Why an order's cost or fee is missing, in his words. */
+const costDetail = (o: TaxOrder, s: TaxSettings) => {
+  const f = orderFigures(o, s);
+  if (o.importId && f.costMissing) return `imported from your sheet — no cost recorded, so all ${money(f.income)} counts as income`;
+  if (f.costMissing) return 'stock sale — no buying price, so profit looks bigger than it is';
+  if (o.breakdownMissing) return `invoice shows only the total (${money(f.grossTurnover)}) — no buying price, shipping or fee, so it counts as KES 0 income`;
+  return `no service fee on the invoice — counts as KES 0 income out of ${money(f.grossTurnover)}`;
+};
+
 export const recordsHealth = (
   orders: TaxOrder[], expenses: TaxExpense[], docs: TaxDocument[], s: TaxSettings, year: number,
   txns: TaxTransaction[] = [],
@@ -98,6 +145,7 @@ export const recordsHealth = (
   const live = inYear.filter(o => statusCounts(o.status));
   const exp = expenses.filter(e => e.date.startsWith(`${year}-`));
   const hasDoc = (pred: (d: TaxDocument) => boolean) => docs.some(pred);
+  const paid = paidOrderKeys(txns);
 
   const noEtims = live.filter(o => !o.etimsInvoiceNo && o.date >= s.etimsStartDate);
 
@@ -106,15 +154,22 @@ export const recordsHealth = (
     return (o.etimsAmountKsh || 0) > orderFigures(o, s).income + 1;
   });
 
-  const missingDocs = live
-    .map(o => ({ o, h: docHealth(o, docs) }))
-    .filter(x => x.h.missing.length > 0);
+  const health = live.map(o => ({ o, h: docHealth(o, docs, paid) }));
+  const noPayment = health.filter(x => !x.h.paid);
+  // Paperwork other than the payment (that has its own check above it).
+  const payLabel = DOCUMENT_LABEL.client_payment_proof;
+  const missingDocs = health
+    .map(x => ({ ...x, other: x.h.missing.filter(m => m !== payLabel) }))
+    .filter(x => x.other.length > 0);
 
-  const importOrders = live.filter(o => o.type === 'AGENT' && !o.customsUnderMyPin
-    && !hasDoc(d => d.orderKey === o.key && d.kind === 'agent_etims_invoice'));
-  const importExpenses = exp.filter(e => e.tag === 'business' && IMPORT_CATEGORIES.has(e.category)
-    && !e.isImportWithCustomsRecord && !e.hasEtimsWithMyPin
-    && !hasDoc(d => d.expenseId === e.id && d.kind === 'agent_etims_invoice'));
+  const niceToHave = live.filter(o => {
+    const groups = NICE_TO_HAVE_DOCS[o.type];
+    if (!groups) return false;
+    const kinds = kindsFor(o, docs, paid);
+    return groups.some(g => !g.some(k => kinds.has(k)));
+  });
+  const agentEtims = exp.filter(e => e.tag === 'business' && IMPORT_CATEGORIES.has(e.category)
+    && !e.hasEtimsWithMyPin && !hasDoc(d => d.expenseId === e.id && d.kind === 'agent_etims_invoice'));
 
   const unverified = exp.filter(e => isOverhead(e) && !expenseVerified(e));
 
@@ -129,66 +184,78 @@ export const recordsHealth = (
   const unexplained = yearTxns.filter(t => t.direction === 'in' && t.tag === 'business_income' && !t.orderKey);
 
   return [
+    // --- critical: these change the tax figures ---------------------------
     {
-      id: 'no_etims', tone: 'bad',
+      id: 'missing_cost', severity: 'critical',
+      title: 'Orders with no cost or no fee recorded',
+      why: 'Without a fee an agent order counts as no income at all; without a buying price a stock sale looks like pure profit. Either way the tax figures are wrong.',
+      items: noCostOrFee.map(o => orderItem(o, costDetail(o, s))),
+    },
+    {
+      id: 'no_payment_record', severity: 'critical',
+      title: 'Sales with no payment record',
+      why: 'Proof the client paid — the M-Pesa or bank code — ties each sale to the money KRA can see in your Till and bank.',
+      items: noPayment.map(({ o }) => orderItem(o, o.source === 'invoice'
+        ? 'no M-Pesa / bank code on the invoice — paste it there, link a Till or bank line, or attach proof'
+        : 'link the Till or bank line it came in on, or attach proof')),
+    },
+    {
+      id: 'no_etims', severity: 'critical',
       title: 'Sales with no eTIMS invoice',
-      why: `Since ${fmtDay(s.etimsStartDate)} KRA sees your eTIMS sales and expects your return to match. A sale with no eTIMS invoice is a gap either way.`,
+      why: `Since ${fmtDay(s.etimsStartDate)} KRA sees your eTIMS sales and expects your return to match. Sales before that date never need one.`,
       items: noEtims.map(o => orderItem(o, `should be for ${money(orderFigures(o, s).etimsShouldCover)}`)),
     },
     {
-      id: 'etims_full_amount', tone: 'bad',
+      id: 'etims_full_amount', severity: 'critical',
       title: 'Agent orders with eTIMS for the full amount',
       why: 'The eTIMS invoice should be for your fee only. Invoicing the whole amount tells KRA the client\'s money was your sale.',
       items: fullAmount.map(o => orderItem(o, `eTIMS ${money(o.etimsAmountKsh || 0)}, your fee ${money(orderFigures(o, s).income)}`)),
     },
     {
-      id: 'missing_docs', tone: 'warn',
-      title: 'Orders missing paperwork',
-      why: 'Supplier receipts, proof of payment and the client invoice are what back up an agent order if KRA asks.',
-      items: missingDocs.map(({ o, h }) => orderItem(o, `missing: ${h.missing.join(', ')}`)),
-    },
-    {
-      id: 'import_no_customs', tone: 'warn',
-      title: 'Imports not in customs records under your PIN',
-      why: 'Your agent clears goods in their own name, so KRA\'s customs records show nothing under your PIN. An eTIMS invoice from the agent with your PIN fills that gap.',
-      items: [
-        ...importOrders.map(o => orderItem(o, 'no customs record under your PIN, no agent eTIMS invoice')),
-        ...importExpenses.map(e => expenseItem(e, `${money(e.amountKsh)} — no customs record, no eTIMS`)),
-      ],
-    },
-    {
-      id: 'expense_unverified', tone: 'warn',
-      title: 'Expenses without eTIMS + your PIN',
-      why: 'KRA may refuse a cost that has no eTIMS invoice carrying your PIN. These are your "at risk" costs.',
-      items: unverified.map(e => expenseItem(e, money(e.amountKsh))),
-    },
-    {
-      id: 'untagged', tone: 'warn',
-      title: 'Bank and Till payments not yet tagged',
-      why: 'Every I&M and Till transaction needs to be marked business, personal, owner\'s pay or client money.',
-      items: untagged.map(t => txnItem(t, `${t.direction === 'in' ? 'in' : 'out'} ${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
-      pending: txns.length === 0 ? 'Import an M-Pesa, Till or bank statement to start.' : undefined,
-    },
-    {
-      id: 'income_no_order', tone: 'bad',
-      title: 'Business money in with no order',
-      why: 'KRA can see money landing in your Till and bank. A business payment that no order explains is a sale missing from your figures — link it to its order, or add the order.',
-      items: unexplained.map(t => txnItem(t, `${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
-      pending: txns.length === 0 ? 'Import a statement to start.' : undefined,
-    },
-    {
-      id: 'cancelled_no_credit_note', tone: 'bad',
+      id: 'cancelled_no_credit_note', severity: 'critical',
       title: 'Cancelled orders with eTIMS but no credit note',
       why: 'An eTIMS invoice stays on KRA\'s books until a credit note cancels it — otherwise it counts as a sale you never made.',
       items: cancelledNoCredit.map(o => orderItem(o, `eTIMS ${o.etimsInvoiceNo}`)),
     },
     {
-      id: 'missing_cost', tone: 'warn',
-      title: 'Sales with no cost or no fee recorded',
-      why: 'A stock sale with no buying price makes your profit look bigger than it is. An agent order with no fee hides your real income.',
-      items: noCostOrFee.map(o => orderItem(o, !orderFigures(o, s).costMissing ? 'agent order — no service fee'
-        : o.importId ? `imported from your sheet — no cost recorded, so all ${money(orderFigures(o, s).income)} counts as income`
-        : 'stock sale — no buying price')),
+      id: 'income_no_order', severity: 'critical',
+      title: 'Business money in with no order',
+      why: 'KRA can see money landing in your Till and bank. A business payment that no order explains is a sale missing from your figures — link it to its order, or add the order.',
+      items: unexplained.map(t => txnItem(t, `${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
+      pending: txns.length === 0 ? 'Import a statement to start.' : undefined,
+    },
+    // --- important: these weaken a cost claim -----------------------------
+    {
+      id: 'missing_docs', severity: 'important',
+      title: 'Orders with no client invoice',
+      why: 'Your own invoice — buying price, shipping and fee — is what backs up an order typed in by hand. Invoices made in the dashboard already count.',
+      items: missingDocs.map(({ o, other }) => orderItem(o, `missing: ${other.join(', ')}`)),
+    },
+    {
+      id: 'expense_unverified', severity: 'important',
+      title: 'Expenses without eTIMS + your PIN',
+      why: 'KRA may refuse a cost that has no eTIMS invoice carrying your PIN. These are your "at risk" costs.',
+      items: unverified.map(e => expenseItem(e, money(e.amountKsh))),
+    },
+    {
+      id: 'untagged', severity: 'important',
+      title: 'Bank and Till payments not yet tagged',
+      why: 'Every I&M and Till transaction needs to be marked business, personal, owner\'s pay or client money.',
+      items: untagged.map(t => txnItem(t, `${t.direction === 'in' ? 'in' : 'out'} ${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
+      pending: txns.length === 0 ? 'Import an M-Pesa, Till or bank statement to start.' : undefined,
+    },
+    // --- optional: nice to have, hidden by default -------------------------
+    {
+      id: 'supplier_receipt', severity: 'optional',
+      title: 'Agent orders with no supplier receipt',
+      why: 'Your invoice already shows the buying price, so this is extra backing only — a 1688 receipt or the card/bank proof you paid the supplier.',
+      items: niceToHave.map(o => orderItem(o, 'no supplier receipt or card / bank proof')),
+    },
+    {
+      id: 'agent_etims', severity: 'optional',
+      title: 'Freight and clearing with no agent eTIMS',
+      why: 'An eTIMS invoice from your shipping agent carrying your PIN makes the cost fully provable. The agent\'s invoice and receipt already back it up.',
+      items: agentEtims.map(e => expenseItem(e, `${money(e.amountKsh)} — no agent eTIMS with your PIN`)),
     },
   ];
 };

@@ -156,6 +156,8 @@ export interface TaxOrder {
   paymentRef?: string;
   /** Money received against the invoice so far. */
   amountPaidKsh?: number;
+  /** The invoice records only a total: no line items, no buying price, shipping or fee. */
+  breakdownMissing?: boolean;
 }
 
 export interface OrderFigures {
@@ -267,15 +269,21 @@ export const orderFromInvoice = (
     const cost = n(inv.buyingPriceKES) * fx;
     return { ...base, salePriceKsh: total, qty: 1, unitLandedCostKsh: cost > 0 ? cost : null };
   }
-  const fee = Math.min(total, feeEarnedKES(inv) * fx);
   const items = inv.items || [];
+  const recorded = feeEarnedKES(inv) * fx;
+  // No fee line and no fee box, but the buying price and shipping are filled in:
+  // what is left of the total is his fee.
+  const boxCosts = (n(inv.buyingPriceKES) + n(inv.shippingFeeKES) + n(inv.logisticsCostKES)) * fx;
+  const fee = Math.min(total, recorded > 0 ? recorded : n(inv.buyingPriceKES) > 0 ? Math.max(0, total - boxCosts) : 0);
   const shipFromLines = items
     .filter(i => !FEE_LINE.test(i.name || '') && SHIP_LINE.test(i.name || ''))
     .reduce((t, i) => t + n(i.priceKES) * (n(i.quantity) || 1), 0) * fx;
   const ship = items.length ? shipFromLines : (n(inv.shippingFeeKES) + n(inv.logisticsCostKES)) * fx;
   const disb = Math.max(0, total - fee);
+  const breakdownMissing = !items.length && !fee && !n(inv.buyingPriceKES) && !n(inv.shippingFeeKES) && !n(inv.logisticsCostKES);
   return {
     ...base,
+    breakdownMissing,
     serviceFeeKsh: fee,
     passthroughShippingKsh: Math.min(ship, disb),
     itemCostKsh: Math.max(0, disb - Math.min(ship, disb)),
@@ -303,6 +311,8 @@ export interface TaxOrderRow {
   agentChargeKsh?: number | null;
   etimsInvoiceNo?: string | null;
   etimsAmountKsh?: number | null;
+  /** M-Pesa / bank code for the client's payment, typed in or from his sheet. */
+  paymentRef?: string | null;
   etimsIssuedAt?: string | null;
   excluded?: boolean | null;
   notes?: string | null;
@@ -316,7 +326,7 @@ const OVERRIDABLE = [
   'itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh',
   'salePriceKsh', 'qty', 'unitLandedCostKsh', 'clientChargeKsh', 'agentChargeKsh',
   'etimsInvoiceNo', 'etimsAmountKsh', 'etimsIssuedAt', 'excluded', 'notes', 'customsUnderMyPin',
-  'receivedKsh', 'importId',
+  'receivedKsh', 'importId', 'paymentRef',
 ] as const;
 
 /** Lay a row's filled-in fields over an order. Blank fields leave the invoice's value. */
@@ -326,6 +336,8 @@ export const applyRow = (o: TaxOrder, row: TaxOrderRow): TaxOrder => {
     const v = (row as any)[k];
     if (v !== null && v !== undefined && v !== '') out[k] = v;
   }
+  // Figures typed in (or imported from his sheet) fill the gap an invoice left.
+  if (['itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'receivedKsh'].some(k => (row as any)[k] != null)) out.breakdownMissing = false;
   if (row.type) {
     out.type = row.type;
     out.typeGuessed = false;

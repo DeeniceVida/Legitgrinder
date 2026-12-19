@@ -11,7 +11,7 @@
  */
 import {
   DEFAULT_TAX_SETTINGS as S, parseDate, parseAmount, findHeaderRow, guessStatementMapping, guessSheetMapping,
-  rowsToTransactions, rowsToSheetOrders, matchPayment, counterparty, similarUntagged, guessExpenseCategory,
+  rowsToTransactions, rowsToSheetOrders, matchPayment, orderFromInvoice, applyRow, counterparty, similarUntagged, guessExpenseCategory,
   channelMonths, orderFromRow, orderFigures, recordsHealth, summariseYear,
 } from './taxEngine.built.mjs';
 
@@ -164,6 +164,56 @@ const sheet = [
   const typed = rowsToSheetOrders([['Date', 'Amount Received', 'Cost', 'Type'], ['01/05/2026', '80,000', '67,000', 'Shipping']], 0,
     { date: 0, received: 1, cost: 2, type: 3 }, 'AGENT', [], 'f.xlsx').rows[0].order;
   check('a Type column overrides the default', typed.type === 'SHIPPING_ONLY' && typed.clientChargeKsh === 80_000 && typed.agentChargeKsh === 67_000, typed);
+}
+
+// --- filling in dashboard invoices from the sheet -----------------------------
+{
+  const inv = (o) => orderFromInvoice({ isPaid: true, paymentStatus: 'Paid', items: [], ...o }, [], S);
+  const totalOnly = inv({ id: 'a', invoiceNumber: '9337', clientName: 'Sample Ann', totalKES: 66900, createdAt: '2026-03-02T09:00:00Z' });
+  const complete = inv({ id: 'b', invoiceNumber: 'LG100060', clientName: 'Sample Bo', totalKES: 30000, createdAt: '2026-03-05T09:00:00Z',
+    paystackReference: 'TCX1', items: [{ name: 'Lamp', priceKES: 26000, quantity: 1 }, { name: 'Service fee', priceKES: 4000, quantity: 1 }] });
+  const noCode = { ...complete, key: 'inv:c', invoiceId: 'c', invoiceNumber: 'LG100061', paymentRef: undefined, date: '2026-03-08' };
+  const unnamed = inv({ id: 'd', invoiceNumber: '2599', clientName: 'Sample Cy', totalKES: 81200, createdAt: '2026-03-18T09:00:00Z' });
+  check('an invoice with only a total is marked as having no breakdown', totalOnly.breakdownMissing === true && !complete.breakdownMissing);
+  const grid = [
+    ['Date', 'Invoice No', 'Client', 'Amount Received', 'Cost', 'M-Pesa code'],
+    ['02/03/2026', '9337', 'Sample Ann', '66,900', '60,000', 'SAMPLEREF1'],
+    ['05/03/2026', 'LG100060', 'Sample Bo', '30,000', '26,000', ''],
+    ['08/03/2026', '', 'Sample Bo', '30,000', '26,000', 'SAMPLEREF3'],
+    ['18/03/2026', '', '', '81,200', '75,000', ''],
+    ['20/03/2026', 'NEW-1', 'Sample New', '10,000', '8,000', 'SAMPLEREF5'],
+  ];
+  const map = guessSheetMapping(grid[0]);
+  check('the payment-code column is recognised', map.reference === 5 && map.invoiceNo === 1, map);
+  const { rows } = rowsToSheetOrders(grid, 0, map, 'AGENT', [totalOnly, complete, noCode, unnamed], 'sheet.xlsx');
+  const [r1, r2, r3, r4, r5] = rows;
+  check('total-only invoice: the sheet fills cost & fee and the code (sure, invoice no.)',
+    r1.fill && r1.fill.confidence === 'high' && r1.fill.patch.itemCostKsh === 60000 && r1.fill.patch.serviceFeeKsh === 6900
+    && r1.fill.patch.paymentRef === 'SAMPLEREF1' && r1.fill.fills.join() === 'cost & fee,payment code', r1.fill);
+  check('complete invoice with its code: nothing to fill, left out as a duplicate', !r2.fill && r2.duplicateOf === 'LG100060', r2);
+  check('invoice with figures but no code: only the code is filled (fairly sure: date, amount, client)',
+    r3.fill && r3.fill.fills.join() === 'payment code' && r3.fill.confidence === 'medium' && r3.fill.patch.itemCostKsh === undefined, r3.fill);
+  check('no client on the sheet row: a fill marked check', r4.fill && r4.fill.confidence === 'low', r4.fill);
+  check('a row not in the dashboard stays a new order, with its code', !r5.fill && !r5.duplicateOf && r5.order.paymentRef === 'SAMPLEREF5');
+  const after = applyRow(totalOnly, { id: 'f', ...r1.fill.patch });
+  const fa = orderFigures(after, S);
+  check('after the fill the invoice counts its fee (6,900) and is no longer flagged',
+    fa.income === 6900 && !fa.feeMissing && !after.breakdownMissing
+    && recordsHealth([after], [], [], S, 2026).every(f => f.severity === 'optional' || f.items.length === 0), fa);
+}
+
+// --- reading more from the invoice itself --------------------------------------
+{
+  const boxes = orderFromInvoice({ id: 'x', isPaid: true, paymentStatus: 'Paid', items: [], totalKES: 50000, buyingPriceKES: 40000,
+    shippingFeeKES: 6000, createdAt: '2026-04-01T09:00:00Z' }, [], S);
+  check('buying price + shipping in the boxes, no fee recorded: fee is what is left (4,000)',
+    boxes.serviceFeeKsh === 4000 && boxes.itemCostKsh === 40000 && boxes.passthroughShippingKsh === 6000, boxes);
+  const exact = orderFromInvoice({ id: 'y', isPaid: true, paymentStatus: 'Paid', items: [], totalKES: 7500, buyingPriceKES: 4400,
+    shippingFeeKES: 3100, createdAt: '2026-06-06T09:00:00Z' }, [], S);
+  check('nothing is invented when cost + shipping already equal the total', exact.serviceFeeKsh === 0, exact);
+  const lineFee = orderFromInvoice({ id: 'z', isPaid: true, paymentStatus: 'Paid', totalKES: 50000, buyingPriceKES: 40000, serviceFeeKES: 1000,
+    items: [{ name: 'Item', priceKES: 45000, quantity: 1 }, { name: 'Service fee', priceKES: 5000, quantity: 1 }], createdAt: '2026-04-01T09:00:00Z' }, [], S);
+  check('a fee line on the invoice still wins', lineFee.serviceFeeKsh === 5000);
 }
 
 // --- money channels + the new health checks ------------------------------------

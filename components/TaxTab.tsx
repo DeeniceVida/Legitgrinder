@@ -6,13 +6,13 @@ import {
 } from '../utils/taxEngine';
 import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_TRANSACTIONS } from '../utils/taxDemo';
 import { TaxTransaction, TxnTag, guessExpenseCategory } from '../utils/taxImport';
-import { recordsHealth, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
+import { recordsHealth, headlineCount, paidOrderKeys, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
 import {
   TaxSetupNeeded, fetchTaxSettings, saveTaxSettings, fetchTaxOrderRows, saveTaxOrderRow, deleteTaxOrderRow,
   fetchTaxExpenses, saveTaxExpense, deleteTaxExpense,
   fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
   TaxImport, fetchTaxImports, fetchTaxTransactions, createTaxImport, insertTaxTransactions, insertSheetOrders,
-  deleteTaxImport, tagTaxTransaction,
+  deleteTaxImport, tagTaxTransaction, fillInvoiceRows,
 } from '../services/tax';
 import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
@@ -52,6 +52,7 @@ export interface TaxStore {
   insertTxns: (importId: string, txns: Omit<TaxTransaction, 'id'>[]) => Promise<TaxTransaction[]>;
   insertSheetOrders: (importId: string, rows: (Omit<TaxOrderRow, 'id'> & { importFingerprint: string })[]) => Promise<TaxOrderRow[]>;
   deleteImport: (imp: TaxImport) => Promise<void>;
+  fillInvoices: (importId: string, fills: { invoiceId: string; rowId?: string; patch: Partial<TaxOrderRow> }[]) => Promise<TaxOrderRow[]>;
   tagTxn: (t: TaxTransaction, patch: { tag: TxnTag | null; orderKey?: string | null; matchMethod?: TaxTransaction['matchMethod'] }) =>
     Promise<{ txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }>;
 }
@@ -138,6 +139,12 @@ const TaxTab: React.FC<{
         setImports(prev => prev.map(x => x.id === importId ? { ...x, rowCount: added.length } : x));
         return added;
       }),
+      fillInvoices: wrap(fillInvoiceRows, (importId, fills) => {
+        const made = fills.map((f, i) => ({ ...f.patch, id: f.rowId || `local-f-${Date.now()}-${i}`, invoiceId: f.invoiceId,
+          ...(f.rowId ? {} : { importId }) } as TaxOrderRow));
+        setRows(prev => [...made.map(m => ({ ...(prev.find(r => r.id === m.id) || {}), ...m })), ...prev.filter(r => !made.some(m => m.id === r.id))]);
+        return made;
+      }),
       deleteImport: wrap(deleteTaxImport, imp => {
         setImports(prev => prev.filter(x => x.id !== imp.id));
         setRows(prev => prev.filter(r => r.importId !== imp.id));
@@ -163,9 +170,13 @@ const TaxTab: React.FC<{
     [invoices, products, rows, settings, demo]);
   const y = useMemo(() => summariseYear(orders, expenses, settings, year), [orders, expenses, settings, year]);
   const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year, txns), [orders, expenses, docs, settings, year, txns]);
+  const paidKeys = useMemo(() => paidOrderKeys(txns), [txns]);
+  // The headline before the last import, so the panel can say what the import changed.
+  const [healthBefore, setHealthBefore] = useState<number | null>(null);
 
   // After an import, or undoing one: read back what it changed. (Demo: everything is already in memory.)
   const reloadImported = async () => {
+    setHealthBefore(headlineCount(health));
     if (demo) return;
     const [r, e, i, t] = await Promise.all([fetchTaxOrderRows(), fetchTaxExpenses(), fetchTaxImports(), fetchTaxTransactions()]);
     setRows(r); setExpenses(e); setImports(i); setTxns(t);
@@ -362,7 +373,7 @@ const TaxTab: React.FC<{
         )}
       </>)}
 
-      <TaxHealthPanel flags={health} year={year} onOpen={ref => setFocus(f => ({ ref, n: (f?.n || 0) + 1 }))} />
+      <TaxHealthPanel flags={health} year={year} before={healthBefore} onOpen={ref => setFocus(f => ({ ref, n: (f?.n || 0) + 1 }))} />
 
       <TaxImportPanel orders={orders} settings={settings} imports={imports} ready={importsReady} store={store} onChanged={reloadImported} />
 
@@ -375,6 +386,8 @@ const TaxTab: React.FC<{
         store={store}
         docs={docs}
         docsReady={docsReady}
+        paidKeys={paidKeys}
+        refReady={importsReady}
         onDocAdded={docAdded}
         onDocDeleted={docDeleted}
         focus={focus}

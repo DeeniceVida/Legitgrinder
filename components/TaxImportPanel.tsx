@@ -4,7 +4,7 @@ import { ChevronDown, FileSpreadsheet, Undo2, Upload } from 'lucide-react';
 import { MoneyChannel, TaxOrder, TaxOrderType, TaxSettings } from '../utils/taxEngine';
 import {
   Grid, Mapping, StatementField, SheetField, STATEMENT_FIELDS, SHEET_FIELDS, findHeaderRow,
-  guessStatementMapping, guessSheetMapping, rowsToTransactions, rowsToSheetOrders, matchPayment, TaxTransaction,
+  guessStatementMapping, guessSheetMapping, rowsToTransactions, rowsToSheetOrders, matchPayment, TaxTransaction, SheetRowPreview,
 } from '../utils/taxImport';
 import type { TaxImport } from '../services/tax';
 import type { TaxStore } from './TaxTab';
@@ -111,7 +111,8 @@ const TaxImportPanel: React.FC<{
     return rowsToSheetOrders(grid, headerRow, shMap, defaultType, orders, file?.name || 'sheet');
   }, [kind, grid, headerRow, shMap, defaultType, orders, file]);
 
-  const included = (r: { row: number; duplicateOf?: string }) => include[r.row] ?? !r.duplicateOf;
+  // New orders and sure / fairly sure fills go in; complete duplicates and unsure fills wait for a tick.
+  const included = (r: SheetRowPreview) => include[r.row] ?? (r.fill ? r.fill.confidence !== 'low' : !r.duplicateOf);
 
   const reset = () => { setFileKey(k => k + 1); setFile(null); setSheets([]); setGrids({}); setSheet(''); setInclude({}); setShowSkipped(false); };
 
@@ -128,12 +129,18 @@ const TaxImportPanel: React.FC<{
           + (already ? `; ${already} already there were skipped` : '')
           + (matched ? `; ${matched} matched to orders by M-Pesa code` : '') + '. Tag the rest below.');
       } else if (sheetPreview) {
-        const rows = sheetPreview.rows.filter(included).map(r => r.order);
-        const saved = await store.insertSheetOrders(imp.id, rows);
-        const missing = sheetPreview.rows.filter(r => included(r) && r.costMissing).length;
-        setDone(`Imported ${saved.length} invoice${saved.length === 1 ? '' : 's'}`
-          + (rows.length - saved.length ? `; ${rows.length - saved.length} imported before were skipped` : '')
-          + (missing ? `. ${missing} ${missing === 1 ? 'has' : 'have'} no cost recorded — listed in Records health.` : '.'));
+        const picked = sheetPreview.rows.filter(included);
+        const rows = picked.filter(r => !r.fill && !r.duplicateOf).map(r => r.order);
+        const fills = picked.filter(r => r.fill).map(r => r.fill!);
+        const saved = rows.length ? await store.insertSheetOrders(imp.id, rows) : [];
+        const filled = fills.length ? await store.fillInvoices(imp.id, fills) : [];
+        const missing = picked.filter(r => !r.fill && !r.duplicateOf && r.costMissing).length;
+        setDone([
+          filled.length ? `Filled in ${filled.length} dashboard invoice${filled.length === 1 ? '' : 's'}` : '',
+          saved.length ? `added ${saved.length} order${saved.length === 1 ? '' : 's'} not in the dashboard` : '',
+          rows.length - saved.length ? `${rows.length - saved.length} imported before were skipped` : '',
+          missing ? `${missing} with no cost recorded — listed in Records health` : '',
+        ].filter(Boolean).join('; ').replace(/^./, c => c.toUpperCase()) + '.');
       }
       reset();
       await onChanged();
@@ -287,7 +294,8 @@ const TaxImportPanel: React.FC<{
               <p className="text-[12px] font-bold text-gray-700 mt-2">
                 {sheetPreview.rows.filter(included).length} of {sheetPreview.rows.length} invoices will be imported.
                 {' '}{sheetPreview.rows.filter(r => r.costMissing).length} with no cost recorded.
-                {' '}{sheetPreview.rows.filter(r => r.duplicateOf).length > 0 && <>{sheetPreview.rows.filter(r => r.duplicateOf).length} are already in the dashboard and left out (tick to include).</>}
+                {' '}{sheetPreview.rows.filter(r => r.fill).length > 0 && <>{sheetPreview.rows.filter(r => r.fill).length} fill in figures or payment codes missing from dashboard invoices{sheetPreview.rows.some(r => r.fill?.confidence === 'low') && <> ({sheetPreview.rows.filter(r => r.fill?.confidence === 'low').length} unsure — tick the ones that are right)</>}.</>}
+                {' '}{sheetPreview.rows.filter(r => r.duplicateOf).length > 0 && <>{sheetPreview.rows.filter(r => r.duplicateOf).length} already complete in the dashboard and left out.</>}
                 {sheetPreview.skipped.length > 0 && (
                   <button className="ml-2 text-[#3D8593] underline" onClick={() => setShowSkipped(s => !s)}>{sheetPreview.skipped.length} skipped</button>
                 )}
@@ -312,8 +320,14 @@ const TaxImportPanel: React.FC<{
                         <td className="p-2 text-right font-bold">{money(Number(r.order.receivedKsh ?? r.order.salePriceKsh ?? r.order.clientChargeKsh
                           ?? ((r.order.itemCostKsh || 0) + (r.order.serviceFeeKsh || 0))))}</td>
                         <td className="p-2 whitespace-nowrap">
-                          {r.duplicateOf ? <span className="text-gray-500">already in dashboard ({r.duplicateOf})</span>
-                            : r.costMissing ? <span className="text-[#c77700] font-bold">no cost</span> : ''}
+                          {r.fill ? (
+                            <span className={r.fill.confidence === 'low' ? 'text-[#c77700] font-bold' : 'text-[#3D8593] font-bold'}
+                              title={r.fill.matchedOn}>
+                              fills {r.fill.invoiceNumber}: {r.fill.fills.join(' + ')}
+                              <span className="font-medium text-gray-400"> · {r.fill.confidence === 'high' ? 'sure' : r.fill.confidence === 'medium' ? 'fairly sure' : 'check'} ({r.fill.matchedOn})</span>
+                            </span>
+                          ) : r.duplicateOf ? <span className="text-gray-500">already complete in dashboard ({r.duplicateOf})</span>
+                            : r.costMissing ? <span className="text-[#c77700] font-bold">no cost</span> : 'new order'}
                         </td>
                       </tr>
                     ))}

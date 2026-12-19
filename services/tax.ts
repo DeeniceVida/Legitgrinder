@@ -47,7 +47,7 @@ const ORDER_COLS: [keyof TaxOrderRow, string][] = [
   ['clientChargeKsh', 'client_charge_ksh'], ['agentChargeKsh', 'agent_charge_ksh'],
   ['etimsInvoiceNo', 'etims_invoice_no'], ['etimsAmountKsh', 'etims_amount_ksh'], ['etimsIssuedAt', 'etims_issued_at'],
   ['excluded', 'excluded'], ['notes', 'notes'], ['customsUnderMyPin', 'customs_under_my_pin'],
-  ['receivedKsh', 'received_ksh'], ['importId', 'import_id'],
+  ['receivedKsh', 'received_ksh'], ['importId', 'import_id'], ['paymentRef', 'payment_ref'],
 ];
 const NUMERIC = new Set(['item_cost_ksh', 'passthrough_shipping_ksh', 'service_fee_ksh', 'personal_fee_ksh',
   'sale_price_ksh', 'qty', 'unit_landed_cost_ksh', 'client_charge_ksh', 'agent_charge_ksh', 'etims_amount_ksh', 'received_ksh']);
@@ -313,4 +313,25 @@ export const tagTaxTransaction = async (
   }
   const { data: gone } = await supabase.from('tax_expenses').delete().eq('source_payment_id', t.id).select('id');
   return { txn, removedExpense: !!(gone && gone.length) };
+};
+
+/**
+ * Fill in dashboard invoices from his sheet: cost & fee, payment code. His
+ * existing tax row for an invoice is updated (and stays if the import is
+ * undone); where there was none, a new row is made and tied to the import,
+ * so Undo puts the invoice back exactly as it was.
+ */
+export const fillInvoiceRows = async (
+  importId: string, fills: { invoiceId: string; rowId?: string; patch: Partial<TaxOrderRow> }[],
+): Promise<TaxOrderRow[]> => {
+  const saved: TaxOrderRow[] = [];
+  for (const f of fills) {
+    const q = f.rowId
+      ? supabase.from('tax_orders').update(rowToDb(f.patch)).eq('id', f.rowId)
+      : supabase.from('tax_orders').insert({ ...rowToDb({ ...f.patch, invoiceId: f.invoiceId, importId }) });
+    const { data, error } = await q.select('*').single();
+    if (error) fail(error);
+    saved.push(rowFromDb(data));
+  }
+  return saved;
 };

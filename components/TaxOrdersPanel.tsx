@@ -52,11 +52,15 @@ const TaxOrdersPanel: React.FC<{
   onRowDeleted: (id: string) => void;
   docs: TaxDocument[];
   docsReady: boolean;
+  /** Orders a Till / bank line has been linked to — proof the client paid. */
+  paidKeys: Set<string>;
+  /** The payment-code column exists (add_tax_imports.sql has run). Until then the box is hidden and never sent. */
+  refReady: boolean;
   onDocAdded: (d: TaxDocument) => void;
   onDocDeleted: (id: string) => void;
   /** The health panel asked for this order. */
   focus: TaxFocus;
-}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted, docs, docsReady, onDocAdded, onDocDeleted, focus }) => {
+}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted, docs, docsReady, paidKeys, refReady, onDocAdded, onDocDeleted, focus }) => {
   const [type, setType] = useState<'' | TaxOrderType>('');
   const [status, setStatus] = useState<'' | 'counts' | TaxOrderStatus>('counts');
   const [month, setMonth] = useState('');
@@ -111,6 +115,8 @@ const TaxOrdersPanel: React.FC<{
           row={editingOrder?.rowId ? rows.find(r => r.id === editingOrder.rowId) : undefined}
           docs={editingOrder ? docs.filter(d => d.orderKey === editingOrder.key) : []}
           docsReady={docsReady}
+          paidKeys={paidKeys}
+          refReady={refReady}
           store={store}
           onDocAdded={onDocAdded}
           onDocDeleted={onDocDeleted}
@@ -173,7 +179,7 @@ const TaxOrdersPanel: React.FC<{
               const f = orderFigures(o, settings);
               const et = etimsState(o, settings);
               const off = o.excluded || !statusCounts(o.status);
-              const dh = docHealth(o, docs);
+              const dh = docHealth(o, docs, paidKeys);
               return (
                 <tr key={o.key} onClick={() => setEditing({ order: o })}
                   className={`border-b border-neutral-50 hover:bg-neutral-50 cursor-pointer ${off ? 'opacity-50' : ''}`}>
@@ -231,6 +237,8 @@ const OrderEditor: React.FC<{
   newType?: TaxOrderType;
   docs: TaxDocument[];
   docsReady: boolean;
+  paidKeys: Set<string>;
+  refReady: boolean;
   store: TaxStore;
   onDocAdded: (d: TaxDocument) => void;
   onDocDeleted: (id: string) => void;
@@ -239,7 +247,7 @@ const OrderEditor: React.FC<{
   onClose: () => void;
   onSave: (row: Partial<TaxOrderRow>) => Promise<void>;
   onDelete: (rowId: string) => Promise<void>;
-}> = ({ order, row, newType, docs, docsReady, store, onDocAdded, onDocDeleted, settings, canSave, onClose, onSave, onDelete }) => {
+}> = ({ order, row, newType, docs, docsReady, paidKeys, refReady, store, onDocAdded, onDocDeleted, settings, canSave, onClose, onSave, onDelete }) => {
   const fromInvoice = order?.source === 'invoice';
   // The boxes hold what is SAVED in the tax row. On an invoice, an empty box
   // means "keep what the invoice says", and shows the invoice's figure greyed.
@@ -248,7 +256,7 @@ const OrderEditor: React.FC<{
     if (!order) return { type: newType || 'AGENT', status: 'paid_in_full', date: new Date().toISOString().slice(0, 10), qty: '1', excluded: false, ...customs };
     const r: any = row || {};
     const out: Draft = { excluded: !!r.excluded, ...(docsReady ? { customsUnderMyPin: !!r.customsUnderMyPin } : {}) };
-    for (const k of ['date', 'clientName', 'clientKraPin', 'description', 'etimsInvoiceNo', 'etimsIssuedAt', 'notes', ...NUM_FIELDS])
+    for (const k of ['date', 'clientName', 'clientKraPin', 'description', 'etimsInvoiceNo', 'etimsIssuedAt', 'notes', ...(refReady ? ['paymentRef'] : []), ...NUM_FIELDS])
       out[k] = r[k] == null ? '' : String(r[k]);
     out.type = r.type || (fromInvoice ? '' : order.type);
     out.status = r.status || (fromInvoice ? '' : order.status);
@@ -370,6 +378,11 @@ const OrderEditor: React.FC<{
         {input('etimsIssuedAt', 'eTIMS issued', 'date')}
         {input('clientKraPin', 'Client KRA PIN (optional)', 'text')}
       </div>
+      {refReady && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+          {input('paymentRef', 'M-Pesa / bank code — proof the client paid', 'text')}
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
         {input('description', 'Description', 'text')}
         {input('notes', 'Notes', 'text')}
@@ -386,18 +399,12 @@ const OrderEditor: React.FC<{
         <input type="checkbox" checked={!!d.excluded} onChange={e => setD(p => ({ ...p, excluded: e.target.checked }))} />
         Personal, not business — leave it out of the tax figures
       </label>
-      {docsReady && type === 'AGENT' && (
-        <label className="flex items-center gap-2 mt-2 text-[12px] font-bold text-gray-700">
-          <input type="checkbox" checked={!!d.customsUnderMyPin} onChange={e => setD(p => ({ ...p, customsUnderMyPin: e.target.checked }))} />
-          Cleared customs under MY KRA PIN (not the agent's)
-        </label>
-      )}
 
       {order ? (
         <TaxDocumentsBox
           owner={{ orderKey: order.key }}
           docs={docs}
-          missing={docHealth(type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), docs).missing}
+          missing={docHealth(type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), docs, paidKeys).missing}
           defaultKind={type === 'SHIPPING_ONLY' ? 'agent_etims_invoice' : 'supplier_receipt'}
           canSave={docsReady}
           store={store}
