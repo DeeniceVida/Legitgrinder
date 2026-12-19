@@ -2,6 +2,7 @@ import {
   TaxOrder, TaxExpense, TaxSettings, TaxOrderType, orderFigures, statusCounts, isOverhead, expenseVerified,
 } from './taxEngine';
 import type { TaxTransaction } from './taxImport';
+import { TaxShipment, shipmentPapers } from './taxShipments';
 
 /**
  * Records health — the "don't get bitten" panel (build spec §5.3, reworked by
@@ -24,17 +25,18 @@ import type { TaxTransaction } from './taxImport';
 
 export type DocumentKind =
   'client_invoice' | 'proforma' | 'etims_invoice' | 'supplier_receipt' | 'card_or_bank_proof' |
-  'agent_etims_invoice' | 'delivery_note' | 'credit_note' | 'client_payment_proof';
+  'agent_etims_invoice' | 'delivery_note' | 'credit_note' | 'client_payment_proof' | 'agent_invoice' | 'agent_receipt';
 
 export const DOCUMENT_KINDS: DocumentKind[] = [
   'client_invoice', 'client_payment_proof', 'proforma', 'etims_invoice', 'supplier_receipt', 'card_or_bank_proof',
-  'agent_etims_invoice', 'delivery_note', 'credit_note'];
+  'agent_etims_invoice', 'agent_invoice', 'agent_receipt', 'delivery_note', 'credit_note'];
 
 export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
   client_invoice: 'Client invoice', client_payment_proof: 'Proof the client paid (M-Pesa / bank)',
   proforma: 'Proforma', etims_invoice: 'eTIMS invoice',
   supplier_receipt: 'Supplier receipt', card_or_bank_proof: 'Card / bank proof you paid the supplier',
   agent_etims_invoice: "Agent's eTIMS invoice", delivery_note: 'Delivery note', credit_note: 'Credit note',
+  agent_invoice: "Shipping agent's invoice", agent_receipt: "Shipping agent's receipt",
 };
 
 export interface TaxDocument {
@@ -42,6 +44,8 @@ export interface TaxDocument {
   /** The order it belongs to ('inv:…' / 'man:…'), or null when it belongs to an expense. */
   orderKey?: string | null;
   expenseId?: string | null;
+  /** The shipment it belongs to (an agent invoice or receipt). */
+  shipmentId?: string | null;
   kind: DocumentKind;
   /** Path inside the private storage bucket. Null when the paper is kept elsewhere. */
   filePath?: string | null;
@@ -96,7 +100,8 @@ export const docHealth = (o: TaxOrder, docs: TaxDocument[], paid: Set<string> = 
   return { required: groups.length, have: groups.length - missing.length, missing, paid: kinds.has('client_payment_proof') };
 };
 
-export type HealthRef = { kind: 'order'; key: string } | { kind: 'expense'; id: string } | { kind: 'transaction'; id: string };
+export type HealthRef = { kind: 'order'; key: string } | { kind: 'expense'; id: string } | { kind: 'transaction'; id: string }
+  | { kind: 'shipment'; id: string };
 export interface HealthItem { ref: HealthRef; label: string; detail: string }
 export type HealthSeverity = 'critical' | 'important' | 'optional';
 export interface HealthFlag {
@@ -124,6 +129,8 @@ const expenseItem = (e: TaxExpense, detail: string): HealthItem =>
 
 const txnItem = (t: TaxTransaction, detail: string): HealthItem =>
   ({ ref: { kind: 'transaction', id: t.id }, label: `${fmtDay(t.date)} · ${t.description || t.reference || t.channel}`, detail });
+const shipmentItem = (sh: TaxShipment, detail: string): HealthItem =>
+  ({ ref: { kind: 'shipment', id: sh.id }, label: `${fmtDay(sh.date)} · ${sh.agent || 'shipment'} · ${money(sh.amountKsh)}`, detail });
 const CHANNEL_NAME: Record<string, string> = { till: 'Till', bank_kes: 'I&M KES', bank_usd: 'I&M USD', card: 'Card', mpesa_personal: 'Personal M-Pesa', cash: 'Cash' };
 
 const IMPORT_CATEGORIES = new Set(['goods_import', 'freight_clearance']);
@@ -139,7 +146,7 @@ const costDetail = (o: TaxOrder, s: TaxSettings) => {
 
 export const recordsHealth = (
   orders: TaxOrder[], expenses: TaxExpense[], docs: TaxDocument[], s: TaxSettings, year: number,
-  txns: TaxTransaction[] = [],
+  txns: TaxTransaction[] = [], shipments: TaxShipment[] = [],
 ): HealthFlag[] => {
   const inYear = orders.filter(o => o.date.startsWith(`${year}-`) && !o.excluded);
   const live = inYear.filter(o => statusCounts(o.status));
@@ -172,6 +179,11 @@ export const recordsHealth = (
     && !e.hasEtimsWithMyPin && !hasDoc(d => d.expenseId === e.id && d.kind === 'agent_etims_invoice'));
 
   const unverified = exp.filter(e => isOverhead(e) && !expenseVerified(e));
+
+  const yearShipments = shipments.filter(sh => sh.date.startsWith(`${year}-`));
+  const shipNoPapers = yearShipments.map(sh => ({ sh, p: shipmentPapers(sh, docs) })).filter(x => !x.p.invoice || !x.p.receipt);
+  const shipNoEtims = yearShipments.filter(sh => !sh.agentEtimsWithMyPin
+    && !docs.some(d => d.shipmentId === sh.id && d.kind === 'agent_etims_invoice'));
 
   const cancelledNoCredit = inYear.filter(o => o.status === 'cancelled' && o.etimsInvoiceNo
     && !hasDoc(d => d.orderKey === o.key && d.kind === 'credit_note'));
@@ -232,6 +244,12 @@ export const recordsHealth = (
       items: missingDocs.map(({ o, other }) => orderItem(o, `missing: ${other.join(', ')}`)),
     },
     {
+      id: 'shipment_papers', severity: 'important',
+      title: 'Shipments without the agent\'s invoice or receipt',
+      why: 'Your agent clears goods in their own name, so their invoice for the consignment and the receipt when you paid are your import evidence.',
+      items: shipNoPapers.map(({ sh, p }) => shipmentItem(sh, `missing: ${[!p.invoice && 'agent invoice', !p.receipt && 'receipt'].filter(Boolean).join(' and ')}`)),
+    },
+    {
       id: 'expense_unverified', severity: 'important',
       title: 'Expenses without eTIMS + your PIN',
       why: 'KRA may refuse a cost that has no eTIMS invoice carrying your PIN. These are your "at risk" costs.',
@@ -253,9 +271,12 @@ export const recordsHealth = (
     },
     {
       id: 'agent_etims', severity: 'optional',
-      title: 'Freight and clearing with no agent eTIMS',
+      title: 'Shipments and freight with no agent eTIMS',
       why: 'An eTIMS invoice from your shipping agent carrying your PIN makes the cost fully provable. The agent\'s invoice and receipt already back it up.',
-      items: agentEtims.map(e => expenseItem(e, `${money(e.amountKsh)} — no agent eTIMS with your PIN`)),
+      items: [
+        ...shipNoEtims.map(sh => shipmentItem(sh, 'no agent eTIMS with your PIN')),
+        ...agentEtims.map(e => expenseItem(e, `${money(e.amountKsh)} — no agent eTIMS with your PIN`)),
+      ],
     },
   ];
 };

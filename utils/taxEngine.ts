@@ -158,6 +158,8 @@ export interface TaxOrder {
   amountPaidKsh?: number;
   /** The invoice records only a total: no line items, no buying price, shipping or fee. */
   breakdownMissing?: boolean;
+  /** Which shipping agent carried it, as the invoice says. */
+  shippingAgent?: string;
 }
 
 export interface OrderFigures {
@@ -263,6 +265,7 @@ export const orderFromInvoice = (
     excluded: false,
     convertedFrom: fx !== 1 ? `${inv.currency} ${n(inv.totalKES).toLocaleString('en-US')}` : undefined,
     paymentRef: inv.paystackReference || undefined,
+    shippingAgent: inv.shippingAgent || undefined,
     amountPaidKsh: (inv.isPaid ? Math.max(n(inv.totalKES), n(inv.amountPaidKES)) : n(inv.amountPaidKES)) * fx,
   };
   if (stock) {

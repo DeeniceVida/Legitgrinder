@@ -1,6 +1,7 @@
 import type { TaxExpense, TaxOrderRow } from './taxEngine';
 import type { TaxDocument } from './taxHealth';
 import type { TaxTransaction } from './taxImport';
+import type { TaxShipment } from './taxShipments';
 
 /**
  * Demo records for the tax tracker (build spec §7). Made-up numbers only — no
@@ -72,4 +73,18 @@ export const DEMO_TRANSACTIONS: TaxTransaction[] = [
   demoTxn('demo-t5', { date: '2026-12-15', amountKsh: 50_000, direction: 'out', channel: 'bank_kes', description: 'TRANSFER TO OWN ACCOUNT', tag: 'owner_pay' }),
   demoTxn('demo-t6', { date: '2026-12-12', amountKsh: 8_000, description: 'Payment from 2547xxxxx - DEMO WALK-IN', reference: 'DEMO6FFF', tag: 'business_income' }),
   demoTxn('demo-t7', { date: '2026-11-20', amountKsh: 2_500, direction: 'out', channel: 'mpesa_personal', description: 'Pay Bill to DEMO SUPERMARKET', reference: 'DEMO7GGG', tag: 'personal' }),
+];
+
+/** Made-up consignments: one by sea still missing its receipt, one by air complete. */
+export const DEMO_SHIPMENTS: TaxShipment[] = [
+  {
+    id: 'demo-ship-sea', date: '2026-10-10', agent: 'Demo Sea Agent', mode: 'sea', cbm: 3.5, weightKg: null, amountKsh: 234_500,
+    agentInvoiceRef: 'DEMO-AG-77', receiptRef: null, agentEtimsWithMyPin: false, notes: 'Fabric rolls + machine, one container share',
+    links: [{ orderKey: 'man:demo-shipping-fabric', cbm: 3 }, { orderKey: 'man:demo-agent-machine', cbm: 0.5 }],
+  },
+  {
+    id: 'demo-ship-air', date: '2026-12-08', agent: 'Demo Air Agent', mode: 'air', cbm: null, weightKg: 40, amountKsh: 9_600,
+    agentInvoiceRef: 'DEMO-AIR-12', receiptRef: 'DEMO-RCPT-12', agentEtimsWithMyPin: true, notes: null,
+    links: [{ orderKey: 'man:demo-stock-pegboards', weightKg: 40 }],
+  },
 ];

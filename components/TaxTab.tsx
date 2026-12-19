@@ -4,7 +4,8 @@ import { Invoice, Product } from '../types';
 import {
   DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear,
 } from '../utils/taxEngine';
-import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_TRANSACTIONS } from '../utils/taxDemo';
+import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_SHIPMENTS, DEMO_TRANSACTIONS } from '../utils/taxDemo';
+import type { TaxShipment } from '../utils/taxShipments';
 import { TaxTransaction, TxnTag, guessExpenseCategory } from '../utils/taxImport';
 import { recordsHealth, headlineCount, paidOrderKeys, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
 import {
@@ -12,7 +13,7 @@ import {
   fetchTaxExpenses, saveTaxExpense, deleteTaxExpense,
   fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
   TaxImport, fetchTaxImports, fetchTaxTransactions, createTaxImport, insertTaxTransactions, insertSheetOrders,
-  deleteTaxImport, tagTaxTransaction, fillInvoiceRows,
+  deleteTaxImport, tagTaxTransaction, fillInvoiceRows, fetchTaxShipments, saveTaxShipment, deleteTaxShipment,
 } from '../services/tax';
 import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
@@ -20,6 +21,7 @@ import TaxExpensesPanel from './TaxExpensesPanel';
 import TaxSettingsPanel from './TaxSettingsPanel';
 import TaxImportPanel from './TaxImportPanel';
 import TaxTransactionsPanel from './TaxTransactionsPanel';
+import TaxShipmentsPanel from './TaxShipmentsPanel';
 
 /**
  * Admin → Tax.
@@ -45,7 +47,7 @@ export interface TaxStore {
   saveExpense: (e: Partial<TaxExpense>) => Promise<TaxExpense>;
   deleteExpense: (id: string) => Promise<void>;
   saveSettings: (s: TaxSettings) => Promise<void>;
-  addDoc: (d: { orderKey?: string | null; expenseId?: string | null; kind: DocumentKind; file?: File | null; note?: string }) => Promise<TaxDocument>;
+  addDoc: (d: { orderKey?: string | null; expenseId?: string | null; shipmentId?: string | null; kind: DocumentKind; file?: File | null; note?: string }) => Promise<TaxDocument>;
   openDoc: (d: TaxDocument) => Promise<string>;
   deleteDoc: (d: TaxDocument) => Promise<void>;
   createImport: (kind: TaxImport['kind'], channel: string | null, file: File) => Promise<TaxImport>;
@@ -55,6 +57,8 @@ export interface TaxStore {
   fillInvoices: (importId: string, fills: { invoiceId: string; rowId?: string; patch: Partial<TaxOrderRow> }[]) => Promise<TaxOrderRow[]>;
   tagTxn: (t: TaxTransaction, patch: { tag: TxnTag | null; orderKey?: string | null; matchMethod?: TaxTransaction['matchMethod'] }) =>
     Promise<{ txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }>;
+  saveShipment: (sh: Omit<TaxShipment, 'id'> & { id?: string }) => Promise<TaxShipment>;
+  deleteShipment: (id: string) => Promise<void>;
 }
 
 /** Which record the health panel asked to open; n changes on every click so the same one can be reopened. */
@@ -83,6 +87,9 @@ const TaxTab: React.FC<{
   const [imports, setImports] = useState<TaxImport[]>([]);
   // Imports arrive with add_tax_imports.sql — until then the rest keeps working.
   const [importsReady, setImportsReady] = useState(!!demo);
+  const [shipments, setShipments] = useState<TaxShipment[]>(demo ? DEMO_SHIPMENTS : []);
+  // Shipments arrive with add_tax_shipments.sql — until then the rest keeps working.
+  const [shipmentsReady, setShipmentsReady] = useState(!!demo);
 
   useEffect(() => {
     if (demo) return;
@@ -101,6 +108,9 @@ const TaxTab: React.FC<{
     Promise.all([fetchTaxImports(), fetchTaxTransactions()])
       .then(([i, t]) => { if (!gone) { setImports(i); setTxns(t); setImportsReady(true); } })
       .catch(() => { /* not set up yet — importing stays switched off */ });
+    fetchTaxShipments()
+      .then(sh => { if (!gone) { setShipments(sh); setShipmentsReady(true); } })
+      .catch(() => { /* not set up yet — shipments stay switched off */ });
     return () => { gone = true; };
   }, [demo]);
 
@@ -116,7 +126,7 @@ const TaxTab: React.FC<{
       deleteExpense: wrap(deleteTaxExpense, () => undefined),
       saveSettings: wrap(saveTaxSettings, () => undefined),
       addDoc: wrap(addTaxDocument, d => ({
-        id: `local-${Date.now()}`, orderKey: d.orderKey || null, expenseId: d.expenseId || null, kind: d.kind,
+        id: `local-${Date.now()}`, orderKey: d.orderKey || null, expenseId: d.expenseId || null, shipmentId: d.shipmentId || null, kind: d.kind,
         filePath: d.file ? URL.createObjectURL(d.file) : null, fileName: d.file?.name || null,
         note: d.note || null, uploadedAt: new Date().toISOString(),
       })),
@@ -162,6 +172,8 @@ const TaxTab: React.FC<{
         } as TaxExpense : undefined;
         return { txn, expense, removedExpense: !expense };
       }),
+      saveShipment: wrap(saveTaxShipment, sh => ({ ...sh, id: sh.id || `local-ship-${Date.now()}` }) as TaxShipment),
+      deleteShipment: wrap(deleteTaxShipment, () => undefined),
     };
   }, [demo]);
 
@@ -169,7 +181,8 @@ const TaxTab: React.FC<{
     () => buildOrders(demo ? [] : invoices, products, rows, settings),
     [invoices, products, rows, settings, demo]);
   const y = useMemo(() => summariseYear(orders, expenses, settings, year), [orders, expenses, settings, year]);
-  const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year, txns), [orders, expenses, docs, settings, year, txns]);
+  const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year, txns, shipments),
+    [orders, expenses, docs, settings, year, txns, shipments]);
   const paidKeys = useMemo(() => paidOrderKeys(txns), [txns]);
   // The headline before the last import, so the panel can say what the import changed.
   const [healthBefore, setHealthBefore] = useState<number | null>(null);
@@ -394,6 +407,11 @@ const TaxTab: React.FC<{
         onRowSaved={row => setRows(prev => [row, ...prev.filter(r => r.id !== row.id)])}
         onRowDeleted={id => setRows(prev => prev.filter(r => r.id !== id))}
       />
+
+      <TaxShipmentsPanel shipments={shipments} orders={orders} year={year} ready={shipmentsReady && docsReady} store={store}
+        docs={docs} onDocAdded={docAdded} onDocDeleted={docDeleted} focus={focus}
+        onSaved={sh => setShipments(prev => [sh, ...prev.filter(x => x.id !== sh.id)])}
+        onDeleted={id => setShipments(prev => prev.filter(x => x.id !== id))} />
 
       <TaxExpensesPanel
         expenses={expenses}

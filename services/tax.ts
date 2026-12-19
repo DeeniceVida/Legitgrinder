@@ -5,6 +5,7 @@ import {
 import type { TaxDocument, DocumentKind } from '../utils/taxHealth';
 import { guessExpenseCategory } from '../utils/taxImport';
 import type { TaxTransaction, TxnTag } from '../utils/taxImport';
+import type { TaxShipment, ShipmentLink } from '../utils/taxShipments';
 
 /**
  * Reading and saving the tax tracker's three private tables (add_tax_tracker.sql).
@@ -134,7 +135,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED = /^(application\/pdf|image\/(jpeg|png|webp|heic))$/;
 
 const docFromDb = (r: any): TaxDocument => ({
-  id: r.id, orderKey: r.order_key, expenseId: r.expense_id, kind: r.kind,
+  id: r.id, orderKey: r.order_key, expenseId: r.expense_id, shipmentId: r.shipment_id || null, kind: r.kind,
   filePath: r.file_path, fileName: r.file_name, note: r.note, uploadedAt: r.uploaded_at,
 });
 
@@ -150,7 +151,7 @@ export const fetchTaxDocuments = async (): Promise<TaxDocument[]> => {
  * goes into a path — and the real name is kept in the private table.
  */
 export const addTaxDocument = async (d: {
-  orderKey?: string | null; expenseId?: string | null; kind: DocumentKind; file?: File | null; note?: string;
+  orderKey?: string | null; expenseId?: string | null; shipmentId?: string | null; kind: DocumentKind; file?: File | null; note?: string;
 }): Promise<TaxDocument> => {
   let filePath: string | null = null;
   if (d.file) {
@@ -158,7 +159,7 @@ export const addTaxDocument = async (d: {
     if (!ALLOWED.test(d.file.type)) throw new Error('Only PDF or photo files (JPG, PNG, WebP, HEIC).');
     const ext = (d.file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5);
     const rand = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('');
-    const folder = d.orderKey ? d.orderKey.replace(':', '-') : `expense-${d.expenseId}`;
+    const folder = d.orderKey ? d.orderKey.replace(':', '-') : d.shipmentId ? `shipment-${d.shipmentId}` : `expense-${d.expenseId}`;
     filePath = `${folder}/${Date.now()}-${rand}.${ext}`;
     const up = await supabase.storage.from(BUCKET).upload(filePath, d.file, { contentType: d.file.type, upsert: false });
     if (up.error) throw new Error(/bucket/i.test(up.error.message)
@@ -166,6 +167,7 @@ export const addTaxDocument = async (d: {
   }
   const { data, error } = await supabase.from('tax_documents').insert({
     order_key: d.orderKey || null, expense_id: d.expenseId || null, kind: d.kind,
+    ...(d.shipmentId ? { shipment_id: d.shipmentId } : {}),
     file_path: filePath, file_name: d.file?.name || null, note: d.note?.trim() || null,
   }).select('*').single();
   if (error) {
@@ -334,4 +336,64 @@ export const fillInvoiceRows = async (
     saved.push(rowFromDb(data));
   }
   return saved;
+};
+
+// --- shipments (add_tax_shipments.sql) ------------------------------------------
+
+const num = (v: any) => (v == null ? null : Number(v));
+const linkFromDb = (r: any): ShipmentLink => ({
+  id: r.id, orderKey: r.order_key, cbm: num(r.cbm), weightKg: num(r.weight_kg), overrideKsh: num(r.override_ksh),
+});
+const shipmentFromDb = (r: any): TaxShipment => ({
+  id: r.id, date: r.date, agent: r.agent || '', mode: r.mode, cbm: num(r.cbm), weightKg: num(r.weight_kg),
+  amountKsh: Number(r.amount_ksh) || 0, agentInvoiceRef: r.agent_invoice_ref, receiptRef: r.receipt_ref,
+  agentEtimsWithMyPin: !!r.agent_etims_with_my_pin, notes: r.notes,
+  links: (r.tax_shipment_links || []).map(linkFromDb),
+});
+
+export const fetchTaxShipments = async (): Promise<TaxShipment[]> => {
+  const { data, error } = await supabase.from('tax_shipments').select('*, tax_shipment_links(*)').order('date', { ascending: false });
+  if (error) fail(error);
+  return (data || []).map(shipmentFromDb);
+};
+
+/**
+ * Save a shipment and its list of orders. Orders still on the list are
+ * updated in place, new ones added, and ones taken off the list removed.
+ */
+export const saveTaxShipment = async (sh: Omit<TaxShipment, 'id'> & { id?: string }): Promise<TaxShipment> => {
+  const row = {
+    date: sh.date, agent: sh.agent || null, mode: sh.mode, cbm: sh.cbm ?? null, weight_kg: sh.weightKg ?? null,
+    amount_ksh: sh.amountKsh || 0, agent_invoice_ref: sh.agentInvoiceRef || null, receipt_ref: sh.receiptRef || null,
+    agent_etims_with_my_pin: !!sh.agentEtimsWithMyPin, notes: sh.notes || null,
+  };
+  const q = sh.id && !sh.id.startsWith('local-')
+    ? supabase.from('tax_shipments').update(row).eq('id', sh.id)
+    : supabase.from('tax_shipments').insert(row);
+  const { data, error } = await q.select('*').single();
+  if (error) fail(error);
+  const id = data.id as string;
+  if (sh.links.length) {
+    const { error: e2 } = await supabase.from('tax_shipment_links').upsert(sh.links.map(l => ({
+      shipment_id: id, order_key: l.orderKey, cbm: l.cbm ?? null, weight_kg: l.weightKg ?? null, override_ksh: l.overrideKsh ?? null,
+    })), { onConflict: 'shipment_id,order_key' });
+    if (e2) fail(e2);
+  }
+  const keep = sh.links.map(l => l.orderKey);
+  let del = supabase.from('tax_shipment_links').delete().eq('shipment_id', id);
+  if (keep.length) del = del.not('order_key', 'in', `(${keep.map(k => `"${k.replace(/"/g, '')}"`).join(',')})`);
+  const { error: e3 } = await del;
+  if (e3) fail(e3);
+  const { data: back, error: e4 } = await supabase.from('tax_shipments').select('*, tax_shipment_links(*)').eq('id', id).single();
+  if (e4) fail(e4);
+  return shipmentFromDb(back);
+};
+
+/** Delete a shipment; its order links and attached papers go with it. */
+export const deleteTaxShipment = async (id: string): Promise<void> => {
+  const { data: docs } = await supabase.from('tax_documents').select('file_path').eq('shipment_id', id);
+  const files = (docs || []).map((d: any) => d.file_path).filter(Boolean);
+  const { error } = await supabase.from('tax_shipments').delete().eq('id', id);
+  if (error) fail(error);
+  if (files.length) await supabase.storage.from(BUCKET).remove(files);
 };

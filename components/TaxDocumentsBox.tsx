@@ -4,12 +4,12 @@ import { DOCUMENT_KINDS, DOCUMENT_LABEL, DocumentKind, TaxDocument } from '../ut
 import type { TaxStore } from './TaxTab';
 
 /**
- * The paperwork on one order or one expense. Files go to a private bucket and
+ * The paperwork on one order, one expense or one shipment. Files go to a private bucket and
  * open through a link that lasts a minute. Paper kept elsewhere can be noted
  * instead ("paper file, drawer 2") — it still counts as held.
  */
 const TaxDocumentsBox: React.FC<{
-  owner: { orderKey: string } | { expenseId: string };
+  owner: { orderKey: string } | { expenseId: string } | { shipmentId: string };
   docs: TaxDocument[];
   /** What this order still needs, to suggest the right kind first. */
   missing?: string[];
@@ -31,7 +31,7 @@ const TaxDocumentsBox: React.FC<{
     if (!file && !note.trim()) return setErr('Choose a file, or write where the paper is kept.');
     setBusy(true);
     try {
-      const d = await store.addDoc({ ...('orderKey' in owner ? { orderKey: owner.orderKey } : { expenseId: owner.expenseId }), kind, file, note });
+      const d = await store.addDoc({ ...owner, kind, file, note });
       onAdded(d);
       setFile(null); setNote('');
       if (fileRef.current) fileRef.current.value = '';
@@ -55,7 +55,7 @@ const TaxDocumentsBox: React.FC<{
         <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">Paperwork</p>
         {missing.length > 0
           ? <span className="text-[11px] font-bold text-[#c77700]">still needs: {missing.join(', ')}</span>
-          : 'orderKey' in owner && <span className="text-[11px] font-bold text-emerald-600">complete</span>}
+          : !('expenseId' in owner) && <span className="text-[11px] font-bold text-emerald-600">complete</span>}
       </div>
 
       {docs.length > 0 && (
