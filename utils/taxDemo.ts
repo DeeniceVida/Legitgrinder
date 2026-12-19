@@ -1,4 +1,5 @@
 import type { TaxExpense, TaxOrderRow } from './taxEngine';
+import type { TaxDocument } from './taxHealth';
 
 /**
  * Demo records for the tax tracker (build spec §7). Made-up numbers only — no
@@ -23,6 +24,19 @@ export const DEMO_ORDER_ROWS: TaxOrderRow[] = [
     description: 'Fabric rolls, 3 CBM by sea — agent rate 67,000/CBM, client charged 80,000/CBM',
     status: 'delivered', clientChargeKsh: 240_000, agentChargeKsh: 201_000,
   },
+  {
+    id: 'demo-cancelled-monitor', date: '2026-12-19', clientName: 'Demo Client D', type: 'AGENT',
+    description: 'Monitor order — client pulled out after the eTIMS invoice was issued',
+    status: 'cancelled', itemCostKsh: 40_000, serviceFeeKsh: 4_050,
+    etimsInvoiceNo: 'DEMO-0003', etimsAmountKsh: 4_050, etimsIssuedAt: '2026-12-19',
+  },
+];
+
+export const DEMO_DOCUMENTS: TaxDocument[] = [
+  { id: 'demo-doc-1', orderKey: 'man:demo-agent-machine', kind: 'supplier_receipt', filePath: null, fileName: null,
+    note: '1688 order confirmation — screenshot kept in WhatsApp', uploadedAt: '2026-11-05T10:00:00Z' },
+  { id: 'demo-doc-2', orderKey: 'man:demo-agent-machine', kind: 'client_invoice', filePath: null, fileName: null,
+    note: 'Invoice sent to the client on WhatsApp', uploadedAt: '2026-11-04T10:00:00Z' },
 ];
 
 export const DEMO_EXPENSES: TaxExpense[] = [

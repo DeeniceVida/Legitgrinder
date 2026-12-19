@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import {
   TaxExpense, TaxOrder, ExpenseCategory, EXPENSE_CATEGORIES, MONEY_CHANNELS, MoneyChannel,
   expenseVerified, isOverhead,
 } from '../utils/taxEngine';
-import type { TaxStore } from './TaxTab';
+import type { TaxDocument } from '../utils/taxHealth';
+import TaxDocumentsBox from './TaxDocumentsBox';
+import type { TaxStore, TaxFocus } from './TaxTab';
 
 /**
  * Money out. Only business overheads lower the profit, and only the ones with
@@ -36,11 +38,17 @@ const TaxExpensesPanel: React.FC<{
   store: TaxStore;
   onSaved: (e: TaxExpense) => void;
   onDeleted: (id: string) => void;
-}> = ({ expenses, orders, year, canSave, store, onSaved, onDeleted }) => {
+  docs: TaxDocument[];
+  docsReady: boolean;
+  onDocAdded: (d: TaxDocument) => void;
+  onDocDeleted: (id: string) => void;
+  focus: TaxFocus;
+}> = ({ expenses, orders, year, canSave, store, onSaved, onDeleted, docs, docsReady, onDocAdded, onDocDeleted, focus }) => {
   const [draft, setDraft] = useState<Partial<TaxExpense> | null>(null);
   const [amount, setAmount] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
 
   const list = useMemo(() => expenses.filter(e => e.date.startsWith(`${year}-`)), [expenses, year]);
   const yearOrders = useMemo(() => orders.filter(o => o.date.startsWith(`${year}-`)), [orders, year]);
@@ -50,6 +58,16 @@ const TaxExpensesPanel: React.FC<{
   };
 
   const open = (e?: TaxExpense) => { setErr(''); setDraft(e ? { ...e } : blank()); setAmount(e ? String(e.amountKsh) : ''); };
+
+  useEffect(() => {
+    if (!focus || focus.ref.kind !== 'expense') return;
+    const id = focus.ref.id;
+    const e = expenses.find(x => x.id === id);
+    if (!e) return;
+    open(e);
+    requestAnimationFrame(() => boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   const save = async () => {
     const n = Number(amount.replace(/[, ]/g, ''));
     if (!draft?.date) return setErr('Give it a date.');
@@ -68,7 +86,7 @@ const TaxExpensesPanel: React.FC<{
   const lab = 'text-[10px] font-black uppercase tracking-wider text-gray-400';
 
   return (
-    <div className="bg-white rounded-2xl border border-neutral-100 p-5">
+    <div ref={boxRef} className="bg-white rounded-2xl border border-neutral-100 p-5 scroll-mt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[9px] font-black uppercase tracking-widest text-gray-400">Expenses {year}</p>
@@ -134,6 +152,19 @@ const TaxExpensesPanel: React.FC<{
               : draft.orderKey ? "Tied to one order, so it's already counted there (stock cost, or the client's own money) — it won't be deducted twice."
               : 'Without an eTIMS invoice carrying your PIN, KRA may refuse this cost. It still shows, marked at risk.'}
           </p>
+          {draft.id ? (
+            <TaxDocumentsBox
+              owner={{ expenseId: draft.id }}
+              docs={docs.filter(d => d.expenseId === draft.id)}
+              defaultKind="etims_invoice"
+              canSave={docsReady}
+              store={store}
+              onAdded={onDocAdded}
+              onDeleted={onDocDeleted}
+            />
+          ) : (
+            <p className="text-[11px] text-gray-400 mt-3">Save the expense first, then attach its receipt or eTIMS invoice.</p>
+          )}
           {err && <p className="text-[12px] font-bold text-red-600 mt-3">{err}</p>}
           {!canSave && <p className="text-[12px] font-bold text-[#c77700] mt-3">Saving switches on once add_tax_tracker.sql has been run.</p>}
           <div className="flex gap-2 mt-4">
@@ -175,7 +206,11 @@ const TaxExpensesPanel: React.FC<{
                     <td className={`py-2.5 pr-3 text-[11px] ${status.c}`}>{status.t}</td>
                     <td className="py-2.5 text-right">
                       <button disabled={!canSave}
-                        onClick={ev => { ev.stopPropagation(); if (window.confirm('Delete this expense?')) store.deleteExpense(e.id).then(() => onDeleted(e.id)); }}
+                        onClick={ev => { ev.stopPropagation(); if (!window.confirm('Delete this expense and any documents attached to it?')) return;
+                          (async () => {
+                            for (const d of docs.filter(x => x.expenseId === e.id)) { await store.deleteDoc(d); onDocDeleted(d.id); }
+                            await store.deleteExpense(e.id); onDeleted(e.id);
+                          })().catch(er => setErr(er.message || String(er))); }}
                         className="p-1.5 rounded-lg hover:bg-red-50 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5 text-red-400" /></button>
                     </td>
                   </tr>

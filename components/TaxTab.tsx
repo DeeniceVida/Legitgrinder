@@ -4,11 +4,14 @@ import { Invoice, Product } from '../types';
 import {
   DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear,
 } from '../utils/taxEngine';
-import { DEMO_EXPENSES, DEMO_ORDER_ROWS } from '../utils/taxDemo';
+import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS } from '../utils/taxDemo';
+import { recordsHealth, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
 import {
   TaxSetupNeeded, fetchTaxSettings, saveTaxSettings, fetchTaxOrderRows, saveTaxOrderRow, deleteTaxOrderRow,
   fetchTaxExpenses, saveTaxExpense, deleteTaxExpense,
+  fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
 } from '../services/tax';
+import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
 import TaxExpensesPanel from './TaxExpensesPanel';
 import TaxSettingsPanel from './TaxSettingsPanel';
@@ -37,7 +40,13 @@ export interface TaxStore {
   saveExpense: (e: Partial<TaxExpense>) => Promise<TaxExpense>;
   deleteExpense: (id: string) => Promise<void>;
   saveSettings: (s: TaxSettings) => Promise<void>;
+  addDoc: (d: { orderKey?: string | null; expenseId?: string | null; kind: DocumentKind; file?: File | null; note?: string }) => Promise<TaxDocument>;
+  openDoc: (d: TaxDocument) => Promise<string>;
+  deleteDoc: (d: TaxDocument) => Promise<void>;
 }
+
+/** Which record the health panel asked to open; n changes on every click so the same one can be reopened. */
+export type TaxFocus = { ref: HealthRef; n: number } | null;
 
 const TaxTab: React.FC<{
   invoices: Invoice[];
@@ -53,6 +62,11 @@ const TaxTab: React.FC<{
   const [loading, setLoading] = useState(!demo);
   const [year, setYear] = useState(new Date().getFullYear());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [docs, setDocs] = useState<TaxDocument[]>(demo ? DEMO_DOCUMENTS : []);
+  // Documents arrive with add_tax_documents.sql, a separate step from Phase 1 —
+  // until it has run, everything else keeps working and only attaching waits.
+  const [docsReady, setDocsReady] = useState(!!demo);
+  const [focus, setFocus] = useState<TaxFocus>(null);
 
   useEffect(() => {
     if (demo) return;
@@ -65,6 +79,9 @@ const TaxTab: React.FC<{
         else setLoadError(err.message || String(err));
       })
       .finally(() => { if (!gone) setLoading(false); });
+    fetchTaxDocuments()
+      .then(d => { if (!gone) { setDocs(d); setDocsReady(true); } })
+      .catch(() => { /* not set up yet — attaching stays switched off */ });
     return () => { gone = true; };
   }, [demo]);
 
@@ -79,6 +96,13 @@ const TaxTab: React.FC<{
       saveExpense: wrap(saveTaxExpense, local),
       deleteExpense: wrap(deleteTaxExpense, () => undefined),
       saveSettings: wrap(saveTaxSettings, () => undefined),
+      addDoc: wrap(addTaxDocument, d => ({
+        id: `local-${Date.now()}`, orderKey: d.orderKey || null, expenseId: d.expenseId || null, kind: d.kind,
+        filePath: d.file ? URL.createObjectURL(d.file) : null, fileName: d.file?.name || null,
+        note: d.note || null, uploadedAt: new Date().toISOString(),
+      })),
+      openDoc: wrap(openTaxDocument, d => d.filePath || ''),
+      deleteDoc: wrap(deleteTaxDocument, () => undefined),
     };
   }, [demo]);
 
@@ -86,6 +110,9 @@ const TaxTab: React.FC<{
     () => buildOrders(demo ? [] : invoices, products, rows, settings),
     [invoices, products, rows, settings, demo]);
   const y = useMemo(() => summariseYear(orders, expenses, settings, year), [orders, expenses, settings, year]);
+  const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year), [orders, expenses, docs, settings, year]);
+  const docAdded = (d: TaxDocument) => setDocs(prev => [d, ...prev]);
+  const docDeleted = (id: string) => setDocs(prev => prev.filter(d => d.id !== id));
 
   const years = useMemo(() => {
     const set = new Set<number>([new Date().getFullYear()]);
@@ -271,6 +298,8 @@ const TaxTab: React.FC<{
         )}
       </>)}
 
+      <TaxHealthPanel flags={health} year={year} onOpen={ref => setFocus(f => ({ ref, n: (f?.n || 0) + 1 }))} />
+
       <TaxOrdersPanel
         orders={orders}
         rows={rows}
@@ -278,6 +307,11 @@ const TaxTab: React.FC<{
         year={year}
         canSave={!setupNeeded}
         store={store}
+        docs={docs}
+        docsReady={docsReady}
+        onDocAdded={docAdded}
+        onDocDeleted={docDeleted}
+        focus={focus}
         onRowSaved={row => setRows(prev => [row, ...prev.filter(r => r.id !== row.id)])}
         onRowDeleted={id => setRows(prev => prev.filter(r => r.id !== id))}
       />
@@ -288,6 +322,11 @@ const TaxTab: React.FC<{
         year={year}
         canSave={!setupNeeded}
         store={store}
+        docs={docs}
+        docsReady={docsReady}
+        onDocAdded={docAdded}
+        onDocDeleted={docDeleted}
+        focus={focus}
         onSaved={e => setExpenses(prev => [e, ...prev.filter(x => x.id !== e.id)])}
         onDeleted={id => setExpenses(prev => prev.filter(x => x.id !== id))}
       />

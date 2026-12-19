@@ -140,6 +140,8 @@ export interface TaxOrder {
   /** Personal / not business — kept out of every total. */
   excluded: boolean;
   notes?: string;
+  /** The import cleared customs under HIS KRA PIN (not the agent's), so KRA's customs records match. */
+  customsUnderMyPin?: boolean;
   /** Invoice was in another currency and has been converted. */
   convertedFrom?: string;
 }
@@ -280,13 +282,14 @@ export interface TaxOrderRow {
   etimsIssuedAt?: string | null;
   excluded?: boolean | null;
   notes?: string | null;
+  customsUnderMyPin?: boolean | null;
 }
 
 const OVERRIDABLE = [
   'date', 'clientName', 'clientKraPin', 'description', 'status',
   'itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh',
   'salePriceKsh', 'qty', 'unitLandedCostKsh', 'clientChargeKsh', 'agentChargeKsh',
-  'etimsInvoiceNo', 'etimsAmountKsh', 'etimsIssuedAt', 'excluded', 'notes',
+  'etimsInvoiceNo', 'etimsAmountKsh', 'etimsIssuedAt', 'excluded', 'notes', 'customsUnderMyPin',
 ] as const;
 
 /** Lay a row's filled-in fields over an order. Blank fields leave the invoice's value. */

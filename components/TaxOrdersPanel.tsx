@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   TaxOrder, TaxOrderRow, TaxOrderType, TaxOrderStatus, TaxSettings, ORDER_STATUSES,
   orderFigures, statusCounts, applyRow,
 } from '../utils/taxEngine';
-import type { TaxStore } from './TaxTab';
+import { docHealth, TaxDocument } from '../utils/taxHealth';
+import TaxDocumentsBox from './TaxDocumentsBox';
+import type { TaxStore, TaxFocus } from './TaxTab';
 
 /**
  * The orders behind the tax figures: every invoice, plus anything typed in
@@ -48,12 +50,33 @@ const TaxOrdersPanel: React.FC<{
   store: TaxStore;
   onRowSaved: (row: TaxOrderRow) => void;
   onRowDeleted: (id: string) => void;
-}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted }) => {
+  docs: TaxDocument[];
+  docsReady: boolean;
+  onDocAdded: (d: TaxDocument) => void;
+  onDocDeleted: (id: string) => void;
+  /** The health panel asked for this order. */
+  focus: TaxFocus;
+}> = ({ orders, rows, settings, year, canSave, store, onRowSaved, onRowDeleted, docs, docsReady, onDocAdded, onDocDeleted, focus }) => {
   const [type, setType] = useState<'' | TaxOrderType>('');
   const [status, setStatus] = useState<'' | 'counts' | TaxOrderStatus>('counts');
   const [month, setMonth] = useState('');
   const [limit, setLimit] = useState(40);
   const [editing, setEditing] = useState<{ order?: TaxOrder; newType?: TaxOrderType } | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focus || focus.ref.kind !== 'order') return;
+    const key = focus.ref.key;
+    const o = orders.find(x => x.key === key);
+    if (!o) return;
+    setEditing({ order: o });
+    requestAnimationFrame(() => boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    // Only a new click should reopen — not every change to the order list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
+
+  // Keep an open editor showing the latest version of its order after a save elsewhere.
+  const editingOrder = editing?.order ? orders.find(o => o.key === editing.order!.key) || editing.order : undefined;
 
   const list = useMemo(() => orders.filter(o =>
     o.date.startsWith(`${year}-`)
@@ -65,7 +88,7 @@ const TaxOrdersPanel: React.FC<{
   const sel = 'px-3 py-2 rounded-xl bg-neutral-50 border border-neutral-200 text-[11px] font-bold text-gray-700';
 
   return (
-    <div className="bg-white rounded-2xl border border-neutral-100 p-5">
+    <div ref={boxRef} className="bg-white rounded-2xl border border-neutral-100 p-5 scroll-mt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[9px] font-black uppercase tracking-widest text-gray-400">Orders {year}</p>
@@ -84,8 +107,13 @@ const TaxOrdersPanel: React.FC<{
       {editing && (
         <OrderEditor
           key={editing.order?.key || editing.newType}
-          order={editing.order}
-          row={editing.order?.rowId ? rows.find(r => r.id === editing.order!.rowId) : undefined}
+          order={editingOrder}
+          row={editingOrder?.rowId ? rows.find(r => r.id === editingOrder.rowId) : undefined}
+          docs={editingOrder ? docs.filter(d => d.orderKey === editingOrder.key) : []}
+          docsReady={docsReady}
+          store={store}
+          onDocAdded={onDocAdded}
+          onDocDeleted={onDocDeleted}
           newType={editing.newType}
           settings={settings}
           canSave={canSave}
@@ -96,6 +124,12 @@ const TaxOrdersPanel: React.FC<{
             setEditing(null);
           }}
           onDelete={async id => {
+            // A typed-in order takes its files with it. An invoice's papers stay:
+            // the invoice is still there, only its tax details were cleared.
+            const o = editingOrder;
+            if (o && o.source === 'manual') {
+              for (const d of docs.filter(x => x.orderKey === o.key)) { await store.deleteDoc(d); onDocDeleted(d.id); }
+            }
             await store.deleteRow(id);
             onRowDeleted(id);
             setEditing(null);
@@ -130,7 +164,8 @@ const TaxOrdersPanel: React.FC<{
               <th className="py-2 pr-3 text-right">Income</th>
               <th className="py-2 pr-3 text-right">Turnover</th>
               <th className="py-2 pr-3 text-right">Profit</th>
-              <th className="py-2">eTIMS</th>
+              <th className="py-2 pr-3">eTIMS</th>
+              <th className="py-2">Paperwork</th>
             </tr>
           </thead>
           <tbody>
@@ -138,6 +173,7 @@ const TaxOrdersPanel: React.FC<{
               const f = orderFigures(o, settings);
               const et = etimsState(o, settings);
               const off = o.excluded || !statusCounts(o.status);
+              const dh = docHealth(o, docs);
               return (
                 <tr key={o.key} onClick={() => setEditing({ order: o })}
                   className={`border-b border-neutral-50 hover:bg-neutral-50 cursor-pointer ${off ? 'opacity-50' : ''}`}>
@@ -161,7 +197,11 @@ const TaxOrdersPanel: React.FC<{
                   <td className="py-2.5 pr-3 text-right text-gray-600">
                     {f.costMissing ? <span className="text-[#c77700] font-bold">no cost</span> : money(f.profit)}
                   </td>
-                  <td className={`py-2.5 text-[11px] whitespace-nowrap ${TONE[et.tone]}`}>{et.text}</td>
+                  <td className={`py-2.5 pr-3 text-[11px] whitespace-nowrap ${TONE[et.tone]}`}>{et.text}</td>
+                  <td className={`py-2.5 text-[11px] font-bold whitespace-nowrap ${off ? 'text-gray-300' : dh.missing.length ? 'text-[#c77700]' : 'text-emerald-600'}`}
+                    title={dh.missing.length ? `Missing: ${dh.missing.join(', ')}` : 'All there'}>
+                    {off ? '—' : `${dh.have}/${dh.required}`}
+                  </td>
                 </tr>
               );
             })}
@@ -189,19 +229,25 @@ const OrderEditor: React.FC<{
   /** The saved tax row behind this order, if any. */
   row?: TaxOrderRow;
   newType?: TaxOrderType;
+  docs: TaxDocument[];
+  docsReady: boolean;
+  store: TaxStore;
+  onDocAdded: (d: TaxDocument) => void;
+  onDocDeleted: (id: string) => void;
   settings: TaxSettings;
   canSave: boolean;
   onClose: () => void;
   onSave: (row: Partial<TaxOrderRow>) => Promise<void>;
   onDelete: (rowId: string) => Promise<void>;
-}> = ({ order, row, newType, settings, canSave, onClose, onSave, onDelete }) => {
+}> = ({ order, row, newType, docs, docsReady, store, onDocAdded, onDocDeleted, settings, canSave, onClose, onSave, onDelete }) => {
   const fromInvoice = order?.source === 'invoice';
   // The boxes hold what is SAVED in the tax row. On an invoice, an empty box
   // means "keep what the invoice says", and shows the invoice's figure greyed.
   const [d, setD] = useState<Draft>(() => {
-    if (!order) return { type: newType || 'AGENT', status: 'paid_in_full', date: new Date().toISOString().slice(0, 10), qty: '1', excluded: false };
+    const customs = docsReady ? { customsUnderMyPin: false } : {};
+    if (!order) return { type: newType || 'AGENT', status: 'paid_in_full', date: new Date().toISOString().slice(0, 10), qty: '1', excluded: false, ...customs };
     const r: any = row || {};
-    const out: Draft = { excluded: !!r.excluded };
+    const out: Draft = { excluded: !!r.excluded, ...(docsReady ? { customsUnderMyPin: !!r.customsUnderMyPin } : {}) };
     for (const k of ['date', 'clientName', 'clientKraPin', 'description', 'etimsInvoiceNo', 'etimsIssuedAt', 'notes', ...NUM_FIELDS])
       out[k] = r[k] == null ? '' : String(r[k]);
     out.type = r.type || (fromInvoice ? '' : order.type);
@@ -239,7 +285,7 @@ const OrderEditor: React.FC<{
     const row: any = { id: order?.rowId };
     if (fromInvoice) row.invoiceId = order!.invoiceId;
     for (const [k, v] of Object.entries(d)) {
-      if (k === 'excluded') { row.excluded = v ? true : null; continue; }
+      if (k === 'excluded' || k === 'customsUnderMyPin') { row[k] = v ? true : null; continue; }
       if (NUM_FIELDS.includes(k)) {
         const s = String(v).replace(/[, ]/g, '');
         if (s === '') { row[k] = null; continue; }
@@ -340,6 +386,27 @@ const OrderEditor: React.FC<{
         <input type="checkbox" checked={!!d.excluded} onChange={e => setD(p => ({ ...p, excluded: e.target.checked }))} />
         Personal, not business — leave it out of the tax figures
       </label>
+      {docsReady && type === 'AGENT' && (
+        <label className="flex items-center gap-2 mt-2 text-[12px] font-bold text-gray-700">
+          <input type="checkbox" checked={!!d.customsUnderMyPin} onChange={e => setD(p => ({ ...p, customsUnderMyPin: e.target.checked }))} />
+          Cleared customs under MY KRA PIN (not the agent's)
+        </label>
+      )}
+
+      {order ? (
+        <TaxDocumentsBox
+          owner={{ orderKey: order.key }}
+          docs={docs}
+          missing={docHealth(type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), docs).missing}
+          defaultKind={type === 'SHIPPING_ONLY' ? 'agent_etims_invoice' : 'supplier_receipt'}
+          canSave={docsReady}
+          store={store}
+          onAdded={onDocAdded}
+          onDeleted={onDocDeleted}
+        />
+      ) : (
+        <p className="text-[11px] text-gray-400 mt-3">Save the order first, then attach its receipts and invoices.</p>
+      )}
 
       {err && <p className="text-[12px] font-bold text-red-600 mt-3">{err}</p>}
       {!canSave && <p className="text-[12px] font-bold text-[#c77700] mt-3">Saving switches on once add_tax_tracker.sql has been run.</p>}
