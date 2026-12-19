@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   TaxOrder, TaxOrderRow, TaxOrderType, TaxOrderStatus, TaxSettings, ORDER_STATUSES,
-  orderFigures, statusCounts, applyRow,
+  orderFigures, statusCounts, applyRow, ownerPin,
 } from '../utils/taxEngine';
 import { docHealth, TaxDocument } from '../utils/taxHealth';
 import TaxDocumentsBox from './TaxDocumentsBox';
@@ -392,6 +392,7 @@ const OrderEditor: React.FC<{
           eTIMS invoice for this order should be for <strong>KES {money(orderFigures(
             type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), settings).etimsShouldCover)}</strong>
           {type !== 'STOCK' && settings.treatDisbursementsAsPassThrough ? ' — your fee only, not the client\'s money.' : '.'}
+          {ownerPin(settings) ? <> Issue it under your PIN <span className="font-mono">{ownerPin(settings)}</span>.</> : ''}
         </p>
       )}
 

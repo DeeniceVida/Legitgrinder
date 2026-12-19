@@ -1,5 +1,5 @@
 import {
-  TaxOrder, TaxExpense, TaxSettings, TaxOrderType, orderFigures, statusCounts, isOverhead, expenseVerified,
+  TaxOrder, TaxExpense, TaxSettings, TaxOrderType, orderFigures, statusCounts, isOverhead, expenseVerified, ownerPin,
 } from './taxEngine';
 import type { TaxTransaction } from './taxImport';
 import { TaxShipment, shipmentPapers } from './taxShipments';
@@ -217,7 +217,8 @@ export const recordsHealth = (
     {
       id: 'no_etims', severity: 'critical',
       title: 'Sales with no eTIMS invoice',
-      why: `Since ${fmtDay(s.etimsStartDate)} KRA sees your eTIMS sales and expects your return to match. Sales before that date never need one.`,
+      why: `Since ${fmtDay(s.etimsStartDate)} KRA sees your eTIMS sales and expects your return to match. Sales before that date never need one.`
+        + (ownerPin(s) ? ` Issue them on eTIMS under your PIN ${ownerPin(s)}.` : ' Add your KRA PIN in Settings to have it shown here.'),
       items: noEtims.map(o => orderItem(o, `should be for ${money(orderFigures(o, s).etimsShouldCover)}`)),
     },
     {
@@ -255,7 +256,7 @@ export const recordsHealth = (
     {
       id: 'expense_unverified', severity: 'important',
       title: 'Expenses without eTIMS + your PIN',
-      why: 'KRA may refuse a cost that has no eTIMS invoice carrying your PIN. These are your "at risk" costs.',
+      why: `KRA may refuse a cost that has no eTIMS invoice carrying your PIN${ownerPin(s) ? ` (${ownerPin(s)})` : ''}. These are your "at risk" costs.`,
       items: unverified.map(e => expenseItem(e, money(e.amountKsh))),
     },
     {
@@ -275,7 +276,7 @@ export const recordsHealth = (
     {
       id: 'agent_etims', severity: 'optional',
       title: 'Shipments and freight with no agent eTIMS',
-      why: 'An eTIMS invoice from your shipping agent carrying your PIN makes the cost fully provable. The agent\'s invoice and receipt already back it up.',
+      why: `An eTIMS invoice from your shipping agent carrying your PIN${ownerPin(s) ? ` (${ownerPin(s)})` : ''} makes the cost fully provable. The agent's invoice and receipt already back it up.`,
       items: [
         ...shipNoEtims.map(sh => shipmentItem(sh, 'no agent eTIMS with your PIN')),
         ...agentEtims.map(e => expenseItem(e, `${money(e.amountKsh)} — no agent eTIMS with your PIN`)),

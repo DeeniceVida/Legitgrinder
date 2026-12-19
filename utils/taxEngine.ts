@@ -40,6 +40,11 @@ export interface TaxSettings {
   setAsideSoFarKsh: number;
   /** eTIMS registration — orders after this date are expected to carry an eTIMS invoice. */
   etimsStartDate: string;
+  /**
+   * His own KRA PIN (owner_kra_pin), typed in by him in Settings and kept in
+   * the admin-only settings row. Never hard-coded, never in git. '' = not set.
+   */
+  ownerKraPin: string;
 }
 
 /** Values as understood in Dec 2026. Editable in the Tax tab → Settings. */
@@ -62,6 +67,26 @@ export const DEFAULT_TAX_SETTINGS: TaxSettings = {
   seaRateKshPerCbm: 67_000,
   setAsideSoFarKsh: 0,
   etimsStartDate: '2026-12-19',
+  ownerKraPin: '',
+};
+
+/** A KRA PIN: A (person) or P (company), nine digits, a letter — e.g. A000000000X. */
+export const KRA_PIN = /^[AP]\d{9}[A-Z]$/;
+
+/** How he might type it (lower case, spaces, dashes) → how KRA writes it. */
+export const normaliseKraPin = (v: string | null | undefined) => String(v || '').toUpperCase().replace(/[\s-]/g, '');
+
+/** '' (not set yet) is allowed; anything else must be a real PIN shape. */
+export const kraPinError = (v: string | null | undefined): string | null => {
+  const p = normaliseKraPin(v);
+  if (!p) return null;
+  return KRA_PIN.test(p) ? null : 'A KRA PIN is a letter (A or P), 9 digits, then a letter — like A000000000X.';
+};
+
+/** His PIN when it is set and valid, for showing next to "with my PIN" checks. */
+export const ownerPin = (s: Pick<TaxSettings, 'ownerKraPin'>): string | null => {
+  const p = normaliseKraPin(s.ownerKraPin);
+  return KRA_PIN.test(p) ? p : null;
 };
 
 // ---------------------------------------------------------------------------

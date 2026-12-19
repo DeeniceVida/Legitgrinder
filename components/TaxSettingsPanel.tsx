@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { DEFAULT_TAX_SETTINGS, TaxBand, TaxSettings } from '../utils/taxEngine';
+import { DEFAULT_TAX_SETTINGS, TaxBand, TaxSettings, kraPinError, normaliseKraPin } from '../utils/taxEngine';
 
 /**
  * Every rate the tax maths uses, editable — each Finance Act can move them.
@@ -24,6 +24,7 @@ const TaxSettingsPanel: React.FC<{
     seaRateKshPerCbm: String(s.seaRateKshPerCbm),
     setAsideSoFarKsh: String(s.setAsideSoFarKsh),
     etimsStartDate: s.etimsStartDate,
+    ownerKraPin: s.ownerKraPin || '',
   });
   const [f, setF] = useState(() => toForm(settings));
   const [err, setErr] = useState('');
@@ -34,6 +35,8 @@ const TaxSettingsPanel: React.FC<{
 
   const save = async () => {
     setErr(''); setMsg('');
+    const pinErr = kraPinError(f.ownerKraPin);
+    if (pinErr) return setErr(`Your KRA PIN: ${pinErr}`);
     const bands: TaxBand[] = f.bands.map((b, i) => ({
       upTo: i === f.bands.length - 1 && b.upTo === '' ? null : num(b.upTo),
       rate: num(b.rate) / 100,
@@ -59,12 +62,13 @@ const TaxSettingsPanel: React.FC<{
       seaRateKshPerCbm: num(f.seaRateKshPerCbm),
       setAsideSoFarKsh: num(f.setAsideSoFarKsh),
       etimsStartDate: f.etimsStartDate,
+      ownerKraPin: normaliseKraPin(f.ownerKraPin),
     };
     const bad = Object.entries(s).find(([k, v]) => typeof v === 'number' && (!Number.isFinite(v) || v < 0));
     if (bad) return setErr(`"${bad[0]}" needs a number.`);
     if (s.totUpper <= s.totLower) return setErr('The TOT upper limit must be above the lower one.');
     setBusy(true);
-    try { await onSave(s); setMsg('Saved. Every figure above now uses these.'); }
+    try { await onSave(s); setF(prev => ({ ...prev, ownerKraPin: s.ownerKraPin })); setMsg('Saved. Every figure above now uses these.'); }
     catch (e: any) { setErr(e.message || String(e)); }
     finally { setBusy(false); }
   };
@@ -77,8 +81,20 @@ const TaxSettingsPanel: React.FC<{
         value={f[k] as string} onChange={e => setF({ ...f, [k]: e.target.value })} /></label>
   );
 
+  const pinErr = kraPinError(f.ownerKraPin);
+
   return (
     <div className="space-y-5">
+      <div className="bg-neutral-50 rounded-2xl p-4">
+        <label className="block max-w-xs"><span className={lab}>Your KRA PIN</span>
+          <input className={`${field} font-mono tracking-wider uppercase ${pinErr ? 'border-red-300' : ''}`} value={f.ownerKraPin}
+            onChange={e => setF({ ...f, ownerKraPin: e.target.value })} placeholder="A000000000X" maxLength={14} autoComplete="off" spellCheck={false} />
+        </label>
+        {pinErr
+          ? <p className="text-[11px] font-bold text-red-600 mt-1">{pinErr}</p>
+          : <p className="text-[11px] text-gray-500 mt-1 leading-snug">Shown next to every "eTIMS invoice with my PIN" check so you can compare it with the receipt. Kept in your dashboard's private database — only you can see it.</p>}
+      </div>
+
       <label className="flex items-start gap-3 bg-neutral-50 rounded-2xl p-4 cursor-pointer">
         <input type="checkbox" className="mt-1" checked={f.pass} onChange={e => setF({ ...f, pass: e.target.checked })} />
         <span>

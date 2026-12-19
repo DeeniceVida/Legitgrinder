@@ -49,7 +49,9 @@ const TaxShipmentsPanel: React.FC<{
   onSaved: (sh: TaxShipment) => void;
   onDeleted: (id: string) => void;
   focus: TaxFocus;
-}> = ({ shipments, orders, year, ready, store, docs, onDocAdded, onDocDeleted, onSaved, onDeleted, focus }) => {
+  /** His KRA PIN, when set — shown next to the agent eTIMS check. */
+  ownerPin?: string | null;
+}> = ({ shipments, orders, year, ready, store, docs, onDocAdded, onDocDeleted, onSaved, onDeleted, focus, ownerPin }) => {
   const [editing, setEditing] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -220,7 +222,7 @@ const TaxShipmentsPanel: React.FC<{
           </div>
           <label className="flex items-center gap-2 mt-3 text-[12px] font-bold text-gray-700">
             <input type="checkbox" checked={d.agentEtimsWithMyPin} onChange={e => set({ agentEtimsWithMyPin: e.target.checked })} />
-            The agent gave an eTIMS invoice with my KRA PIN <span className="font-medium text-gray-400">(nice to have, not required)</span>
+            The agent gave an eTIMS invoice with my KRA PIN{ownerPin ? <span className="font-mono text-gray-400">({ownerPin})</span> : null} <span className="font-medium text-gray-400">(nice to have, not required)</span>
           </label>
           <label className="block mt-3"><span className={lab}>Notes</span><input className={field} value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>
 

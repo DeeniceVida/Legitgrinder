@@ -43,7 +43,9 @@ const TaxExpensesPanel: React.FC<{
   onDocAdded: (d: TaxDocument) => void;
   onDocDeleted: (id: string) => void;
   focus: TaxFocus;
-}> = ({ expenses, orders, year, canSave, store, onSaved, onDeleted, docs, docsReady, onDocAdded, onDocDeleted, focus }) => {
+  /** His KRA PIN, when set — shown next to the "with my PIN" checks. */
+  ownerPin?: string | null;
+}> = ({ expenses, orders, year, canSave, store, onSaved, onDeleted, docs, docsReady, onDocAdded, onDocDeleted, focus, ownerPin }) => {
   const [draft, setDraft] = useState<Partial<TaxExpense> | null>(null);
   const [amount, setAmount] = useState('');
   const [err, setErr] = useState('');
@@ -140,11 +142,11 @@ const TaxExpensesPanel: React.FC<{
           <div className="flex flex-wrap gap-x-6 gap-y-2 mt-3 text-[12px] font-bold text-gray-700">
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={!!draft.hasEtimsWithMyPin} onChange={e => setDraft({ ...draft, hasEtimsWithMyPin: e.target.checked })} />
-              Has an eTIMS invoice with my KRA PIN
+              Has an eTIMS invoice with my KRA PIN{ownerPin ? <span className="font-mono text-gray-400">({ownerPin})</span> : null}
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={!!draft.isImportWithCustomsRecord} onChange={e => setDraft({ ...draft, isImportWithCustomsRecord: e.target.checked })} />
-              Import in customs records under my PIN
+              Import in customs records under my PIN{ownerPin ? <span className="font-mono text-gray-400">({ownerPin})</span> : null}
             </label>
           </div>
           <p className="text-[11px] text-gray-500 mt-2 leading-snug">

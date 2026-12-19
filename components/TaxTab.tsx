@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarClock, ChevronDown, Info, PiggyBank, Scale, TrendingUp } from 'lucide-react';
 import { Invoice, Product } from '../types';
 import {
-  DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear,
+  DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear, ownerPin,
 } from '../utils/taxEngine';
 import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_SHIPMENTS, DEMO_TRANSACTIONS, DEMO_UNCLEAR_ROWS } from '../utils/taxDemo';
 import type { TaxShipment } from '../utils/taxShipments';
@@ -267,6 +267,14 @@ const TaxTab: React.FC<{
         <p className="text-[11px] font-bold text-[#3D8593] px-1">Demo records — made-up numbers, nothing is saved.</p>
       )}
 
+      {!loading && !setupNeeded && !ownerPin(settings) && (
+        <p className="text-[11px] font-bold text-[#c77700] px-1">
+          Your KRA PIN isn't set yet.{' '}
+          <button className="underline" onClick={() => { setSettingsOpen(true); setTimeout(() => document.getElementById('tax-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }}>Add it in Settings</button>
+          {' '}— it's shown next to every "with my PIN" check.
+        </p>
+      )}
+
       {setupNeeded && (
         <div className="flex items-start gap-3 bg-amber-50 border border-amber-100 rounded-2xl p-4">
           <AlertTriangle className="w-4 h-4 text-[#FF9900] shrink-0 mt-0.5" />
@@ -415,12 +423,13 @@ const TaxTab: React.FC<{
         onRowDeleted={id => setRows(prev => prev.filter(r => r.id !== id))}
       />
 
-      <TaxShipmentsPanel shipments={shipments} orders={orders} year={year} ready={shipmentsReady && docsReady} store={store}
+      <TaxShipmentsPanel shipments={shipments} orders={orders} year={year} ready={shipmentsReady && docsReady} store={store} ownerPin={ownerPin(settings)}
         docs={docs} onDocAdded={docAdded} onDocDeleted={docDeleted} focus={focus}
         onSaved={sh => setShipments(prev => [sh, ...prev.filter(x => x.id !== sh.id)])}
         onDeleted={id => setShipments(prev => prev.filter(x => x.id !== id))} />
 
       <TaxExpensesPanel
+        ownerPin={ownerPin(settings)}
         expenses={expenses}
         orders={orders}
         year={year}
@@ -449,12 +458,12 @@ const TaxTab: React.FC<{
         </ol>
       </>)}
 
-      <div className="bg-white rounded-2xl border border-neutral-100">
+      <div id="tax-settings" className="bg-white rounded-2xl border border-neutral-100">
         <button
           onClick={() => setSettingsOpen(o => !o)}
           className="w-full flex items-center justify-between p-5"
         >
-          {label('Tax settings — rates, bands, exchange rates')}
+          {label('Tax settings — your KRA PIN, rates, bands, exchange rates')}
           <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${settingsOpen ? 'rotate-180' : ''}`} />
         </button>
         {settingsOpen && (
