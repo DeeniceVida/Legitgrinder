@@ -4,17 +4,22 @@ import { Invoice, Product } from '../types';
 import {
   DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense, buildOrders, summariseYear,
 } from '../utils/taxEngine';
-import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS } from '../utils/taxDemo';
+import { DEMO_DOCUMENTS, DEMO_EXPENSES, DEMO_ORDER_ROWS, DEMO_TRANSACTIONS } from '../utils/taxDemo';
+import { TaxTransaction, TxnTag, guessExpenseCategory } from '../utils/taxImport';
 import { recordsHealth, HealthRef, TaxDocument, DocumentKind } from '../utils/taxHealth';
 import {
   TaxSetupNeeded, fetchTaxSettings, saveTaxSettings, fetchTaxOrderRows, saveTaxOrderRow, deleteTaxOrderRow,
   fetchTaxExpenses, saveTaxExpense, deleteTaxExpense,
   fetchTaxDocuments, addTaxDocument, openTaxDocument, deleteTaxDocument,
+  TaxImport, fetchTaxImports, fetchTaxTransactions, createTaxImport, insertTaxTransactions, insertSheetOrders,
+  deleteTaxImport, tagTaxTransaction,
 } from '../services/tax';
 import TaxHealthPanel from './TaxHealthPanel';
 import TaxOrdersPanel from './TaxOrdersPanel';
 import TaxExpensesPanel from './TaxExpensesPanel';
 import TaxSettingsPanel from './TaxSettingsPanel';
+import TaxImportPanel from './TaxImportPanel';
+import TaxTransactionsPanel from './TaxTransactionsPanel';
 
 /**
  * Admin → Tax.
@@ -43,6 +48,12 @@ export interface TaxStore {
   addDoc: (d: { orderKey?: string | null; expenseId?: string | null; kind: DocumentKind; file?: File | null; note?: string }) => Promise<TaxDocument>;
   openDoc: (d: TaxDocument) => Promise<string>;
   deleteDoc: (d: TaxDocument) => Promise<void>;
+  createImport: (kind: TaxImport['kind'], channel: string | null, file: File) => Promise<TaxImport>;
+  insertTxns: (importId: string, txns: Omit<TaxTransaction, 'id'>[]) => Promise<TaxTransaction[]>;
+  insertSheetOrders: (importId: string, rows: (Omit<TaxOrderRow, 'id'> & { importFingerprint: string })[]) => Promise<TaxOrderRow[]>;
+  deleteImport: (imp: TaxImport) => Promise<void>;
+  tagTxn: (t: TaxTransaction, patch: { tag: TxnTag | null; orderKey?: string | null; matchMethod?: TaxTransaction['matchMethod'] }) =>
+    Promise<{ txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }>;
 }
 
 /** Which record the health panel asked to open; n changes on every click so the same one can be reopened. */
@@ -67,6 +78,10 @@ const TaxTab: React.FC<{
   // until it has run, everything else keeps working and only attaching waits.
   const [docsReady, setDocsReady] = useState(!!demo);
   const [focus, setFocus] = useState<TaxFocus>(null);
+  const [txns, setTxns] = useState<TaxTransaction[]>(demo ? DEMO_TRANSACTIONS : []);
+  const [imports, setImports] = useState<TaxImport[]>([]);
+  // Imports arrive with add_tax_imports.sql — until then the rest keeps working.
+  const [importsReady, setImportsReady] = useState(!!demo);
 
   useEffect(() => {
     if (demo) return;
@@ -82,6 +97,9 @@ const TaxTab: React.FC<{
     fetchTaxDocuments()
       .then(d => { if (!gone) { setDocs(d); setDocsReady(true); } })
       .catch(() => { /* not set up yet — attaching stays switched off */ });
+    Promise.all([fetchTaxImports(), fetchTaxTransactions()])
+      .then(([i, t]) => { if (!gone) { setImports(i); setTxns(t); setImportsReady(true); } })
+      .catch(() => { /* not set up yet — importing stays switched off */ });
     return () => { gone = true; };
   }, [demo]);
 
@@ -103,6 +121,40 @@ const TaxTab: React.FC<{
       })),
       openDoc: wrap(openTaxDocument, d => d.filePath || ''),
       deleteDoc: wrap(deleteTaxDocument, () => undefined),
+      createImport: wrap(createTaxImport, (kind, channel, file) => {
+        const imp = { id: `local-imp-${Date.now()}`, kind, channel, fileName: file.name, filePath: null, rowCount: 0, importedAt: new Date().toISOString() };
+        setImports(prev => [imp, ...prev]);
+        return imp;
+      }),
+      insertTxns: wrap(insertTaxTransactions, (importId, list) => {
+        const added = list.map((t, i) => ({ ...t, id: `local-t-${Date.now()}-${i}`, importId }));
+        setTxns(prev => [...added, ...prev]);
+        setImports(prev => prev.map(x => x.id === importId ? { ...x, rowCount: added.length } : x));
+        return added;
+      }),
+      insertSheetOrders: wrap(insertSheetOrders, (importId, list) => {
+        const added = list.map(({ importFingerprint: _f, ...r }, i) => ({ ...r, id: `local-o-${Date.now()}-${i}`, importId } as TaxOrderRow));
+        setRows(prev => [...added, ...prev]);
+        setImports(prev => prev.map(x => x.id === importId ? { ...x, rowCount: added.length } : x));
+        return added;
+      }),
+      deleteImport: wrap(deleteTaxImport, imp => {
+        setImports(prev => prev.filter(x => x.id !== imp.id));
+        setRows(prev => prev.filter(r => r.importId !== imp.id));
+        setTxns(prev => {
+          const gone = new Set(prev.filter(t => t.importId === imp.id).map(t => t.id));
+          setExpenses(es => es.filter(e => !e.sourcePaymentId || !gone.has(e.sourcePaymentId)));
+          return prev.filter(t => t.importId !== imp.id);
+        });
+      }),
+      tagTxn: wrap(tagTaxTransaction, (t, p) => {
+        const txn = { ...t, tag: p.tag, orderKey: p.orderKey ?? null, matchMethod: p.orderKey ? (p.matchMethod || 'manual') : null };
+        const expense = txn.tag === 'business_expense' && txn.direction === 'out' ? {
+          id: `local-e-${t.id}`, date: t.date, amountKsh: t.amountKsh, channel: t.channel, category: guessExpenseCategory(t.description),
+          description: t.description, tag: 'business' as const, hasEtimsWithMyPin: false, isImportWithCustomsRecord: false, sourcePaymentId: t.id,
+        } as TaxExpense : undefined;
+        return { txn, expense, removedExpense: !expense };
+      }),
     };
   }, [demo]);
 
@@ -110,7 +162,19 @@ const TaxTab: React.FC<{
     () => buildOrders(demo ? [] : invoices, products, rows, settings),
     [invoices, products, rows, settings, demo]);
   const y = useMemo(() => summariseYear(orders, expenses, settings, year), [orders, expenses, settings, year]);
-  const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year), [orders, expenses, docs, settings, year]);
+  const health = useMemo(() => recordsHealth(orders, expenses, docs, settings, year, txns), [orders, expenses, docs, settings, year, txns]);
+
+  // After an import, or undoing one: read back what it changed. (Demo: everything is already in memory.)
+  const reloadImported = async () => {
+    if (demo) return;
+    const [r, e, i, t] = await Promise.all([fetchTaxOrderRows(), fetchTaxExpenses(), fetchTaxImports(), fetchTaxTransactions()]);
+    setRows(r); setExpenses(e); setImports(i); setTxns(t);
+  };
+  const txnTagged = (r: { txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }) => {
+    setTxns(prev => prev.map(t => t.id === r.txn.id ? r.txn : t));
+    if (r.expense) setExpenses(prev => [r.expense!, ...prev.filter(x => x.id !== r.expense!.id)]);
+    else if (r.removedExpense) setExpenses(prev => prev.filter(x => x.sourcePaymentId !== r.txn.id));
+  };
   const docAdded = (d: TaxDocument) => setDocs(prev => [d, ...prev]);
   const docDeleted = (id: string) => setDocs(prev => prev.filter(d => d.id !== id));
 
@@ -300,6 +364,8 @@ const TaxTab: React.FC<{
 
       <TaxHealthPanel flags={health} year={year} onOpen={ref => setFocus(f => ({ ref, n: (f?.n || 0) + 1 }))} />
 
+      <TaxImportPanel orders={orders} settings={settings} imports={imports} ready={importsReady} store={store} onChanged={reloadImported} />
+
       <TaxOrdersPanel
         orders={orders}
         rows={rows}
@@ -330,6 +396,9 @@ const TaxTab: React.FC<{
         onSaved={e => setExpenses(prev => [e, ...prev.filter(x => x.id !== e.id)])}
         onDeleted={id => setExpenses(prev => prev.filter(x => x.id !== id))}
       />
+
+      <TaxTransactionsPanel txns={txns} orders={orders} settings={settings} year={year} ready={importsReady}
+        store={store} onTagged={txnTagged} focus={focus} />
 
       {/* --- Accountant + settings --------------------------------------- */}
       {card(<>

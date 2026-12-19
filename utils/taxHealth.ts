@@ -1,6 +1,7 @@
 import {
   TaxOrder, TaxExpense, TaxSettings, TaxOrderType, orderFigures, statusCounts, isOverhead, expenseVerified,
 } from './taxEngine';
+import type { TaxTransaction } from './taxImport';
 
 /**
  * Records health — the "don't get bitten" panel (build spec §5.3).
@@ -62,7 +63,7 @@ export const docHealth = (o: TaxOrder, docs: TaxDocument[]): DocHealth => {
   return { required: groups.length, have: groups.length - missing.length, missing };
 };
 
-export type HealthRef = { kind: 'order'; key: string } | { kind: 'expense'; id: string };
+export type HealthRef = { kind: 'order'; key: string } | { kind: 'expense'; id: string } | { kind: 'transaction'; id: string };
 export interface HealthItem { ref: HealthRef; label: string; detail: string }
 export interface HealthFlag {
   id: string;
@@ -83,10 +84,15 @@ const orderItem = (o: TaxOrder, detail: string): HealthItem => ({ ref: { kind: '
 const expenseItem = (e: TaxExpense, detail: string): HealthItem =>
   ({ ref: { kind: 'expense', id: e.id }, label: `${fmtDay(e.date)} · ${e.description || e.category}`, detail });
 
+const txnItem = (t: TaxTransaction, detail: string): HealthItem =>
+  ({ ref: { kind: 'transaction', id: t.id }, label: `${fmtDay(t.date)} · ${t.description || t.reference || t.channel}`, detail });
+const CHANNEL_NAME: Record<string, string> = { till: 'Till', bank_kes: 'I&M KES', bank_usd: 'I&M USD', card: 'Card', mpesa_personal: 'Personal M-Pesa', cash: 'Cash' };
+
 const IMPORT_CATEGORIES = new Set(['goods_import', 'freight_clearance']);
 
 export const recordsHealth = (
   orders: TaxOrder[], expenses: TaxExpense[], docs: TaxDocument[], s: TaxSettings, year: number,
+  txns: TaxTransaction[] = [],
 ): HealthFlag[] => {
   const inYear = orders.filter(o => o.date.startsWith(`${year}-`) && !o.excluded);
   const live = inYear.filter(o => statusCounts(o.status));
@@ -116,6 +122,11 @@ export const recordsHealth = (
     && !hasDoc(d => d.orderKey === o.key && d.kind === 'credit_note'));
 
   const noCostOrFee = live.filter(o => { const f = orderFigures(o, s); return f.costMissing || f.feeMissing; });
+
+  const yearTxns = txns.filter(t => t.date.startsWith(`${year}-`));
+  const untagged = yearTxns.filter(t => !t.tag);
+  // Business money in that no order explains: if it was a sale, the sale is missing from the books.
+  const unexplained = yearTxns.filter(t => t.direction === 'in' && t.tag === 'business_income' && !t.orderKey);
 
   return [
     {
@@ -155,8 +166,15 @@ export const recordsHealth = (
       id: 'untagged', tone: 'warn',
       title: 'Bank and Till payments not yet tagged',
       why: 'Every I&M and Till transaction needs to be marked business, personal, owner\'s pay or client money.',
-      items: [],
-      pending: 'Comes with statement import (Phase 3).',
+      items: untagged.map(t => txnItem(t, `${t.direction === 'in' ? 'in' : 'out'} ${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
+      pending: txns.length === 0 ? 'Import an M-Pesa, Till or bank statement to start.' : undefined,
+    },
+    {
+      id: 'income_no_order', tone: 'bad',
+      title: 'Business money in with no order',
+      why: 'KRA can see money landing in your Till and bank. A business payment that no order explains is a sale missing from your figures — link it to its order, or add the order.',
+      items: unexplained.map(t => txnItem(t, `${money(t.amountKsh)} · ${CHANNEL_NAME[t.channel] || t.channel}`)),
+      pending: txns.length === 0 ? 'Import a statement to start.' : undefined,
     },
     {
       id: 'cancelled_no_credit_note', tone: 'bad',
@@ -168,7 +186,9 @@ export const recordsHealth = (
       id: 'missing_cost', tone: 'warn',
       title: 'Sales with no cost or no fee recorded',
       why: 'A stock sale with no buying price makes your profit look bigger than it is. An agent order with no fee hides your real income.',
-      items: noCostOrFee.map(o => orderItem(o, orderFigures(o, s).costMissing ? 'stock sale — no buying price' : 'agent order — no service fee')),
+      items: noCostOrFee.map(o => orderItem(o, !orderFigures(o, s).costMissing ? 'agent order — no service fee'
+        : o.importId ? `imported from your sheet — no cost recorded, so all ${money(orderFigures(o, s).income)} counts as income`
+        : 'stock sale — no buying price')),
     },
   ];
 };

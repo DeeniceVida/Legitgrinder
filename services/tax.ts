@@ -3,6 +3,8 @@ import {
   DEFAULT_TAX_SETTINGS, TaxSettings, TaxOrderRow, TaxExpense,
 } from '../utils/taxEngine';
 import type { TaxDocument, DocumentKind } from '../utils/taxHealth';
+import { guessExpenseCategory } from '../utils/taxImport';
+import type { TaxTransaction, TxnTag } from '../utils/taxImport';
 
 /**
  * Reading and saving the tax tracker's three private tables (add_tax_tracker.sql).
@@ -45,9 +47,10 @@ const ORDER_COLS: [keyof TaxOrderRow, string][] = [
   ['clientChargeKsh', 'client_charge_ksh'], ['agentChargeKsh', 'agent_charge_ksh'],
   ['etimsInvoiceNo', 'etims_invoice_no'], ['etimsAmountKsh', 'etims_amount_ksh'], ['etimsIssuedAt', 'etims_issued_at'],
   ['excluded', 'excluded'], ['notes', 'notes'], ['customsUnderMyPin', 'customs_under_my_pin'],
+  ['receivedKsh', 'received_ksh'], ['importId', 'import_id'],
 ];
 const NUMERIC = new Set(['item_cost_ksh', 'passthrough_shipping_ksh', 'service_fee_ksh', 'personal_fee_ksh',
-  'sale_price_ksh', 'qty', 'unit_landed_cost_ksh', 'client_charge_ksh', 'agent_charge_ksh', 'etims_amount_ksh']);
+  'sale_price_ksh', 'qty', 'unit_landed_cost_ksh', 'client_charge_ksh', 'agent_charge_ksh', 'etims_amount_ksh', 'received_ksh']);
 
 const rowFromDb = (r: any): TaxOrderRow => {
   const out: any = { id: r.id };
@@ -95,7 +98,7 @@ const expenseFromDb = (r: any): TaxExpense => ({
   id: r.id, date: r.date, amountKsh: Number(r.amount_ksh) || 0, channel: r.channel, category: r.category,
   description: r.description || '', orderKey: r.order_key || null,
   hasEtimsWithMyPin: !!r.has_etims_with_my_pin, isImportWithCustomsRecord: !!r.is_import_with_customs_record,
-  tag: r.tag,
+  tag: r.tag, sourcePaymentId: r.source_payment_id || null,
 });
 
 export const fetchTaxExpenses = async (): Promise<TaxExpense[]> => {
@@ -188,4 +191,126 @@ export const deleteTaxDocument = async (doc: TaxDocument): Promise<void> => {
   }
   const { error } = await supabase.from('tax_documents').delete().eq('id', doc.id);
   if (error) fail(error);
+};
+
+// --- imports and statement lines (add_tax_imports.sql) ---------------------------
+
+export interface TaxImport {
+  id: string;
+  kind: 'invoice_sheet' | 'statement';
+  channel?: string | null;
+  fileName?: string | null;
+  filePath?: string | null;
+  rowCount: number;
+  importedAt: string;
+}
+
+const importFromDb = (r: any): TaxImport => ({
+  id: r.id, kind: r.kind, channel: r.channel, fileName: r.file_name, filePath: r.file_path,
+  rowCount: r.row_count || 0, importedAt: r.imported_at,
+});
+
+const txnFromDb = (r: any): TaxTransaction => ({
+  id: r.id, date: r.date, amountKsh: Number(r.amount_ksh) || 0, direction: r.direction, channel: r.channel,
+  description: r.description || '', reference: r.reference, tag: r.tag, orderKey: r.order_key,
+  matchMethod: r.match_method, originalAmount: r.original_amount == null ? null : Number(r.original_amount),
+  currency: r.currency, importId: r.import_id, fingerprint: r.fingerprint,
+});
+
+/** PostgREST hands back 1,000 rows at most per request; statements run longer. */
+const fetchAll = async (table: string, order: string): Promise<any[]> => {
+  const out: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from(table).select('*').order(order, { ascending: false }).range(from, from + 999);
+    if (error) fail(error);
+    out.push(...(data || []));
+    if (!data || data.length < 1000) return out;
+  }
+};
+
+export const fetchTaxImports = async (): Promise<TaxImport[]> => (await fetchAll('tax_imports', 'imported_at')).map(importFromDb);
+export const fetchTaxTransactions = async (): Promise<TaxTransaction[]> => (await fetchAll('tax_payments', 'date')).map(txnFromDb);
+
+/** Record the import and keep the original file, privately. */
+export const createTaxImport = async (kind: TaxImport['kind'], channel: string | null, file: File): Promise<TaxImport> => {
+  let filePath: string | null = null;
+  const ext = (file.name.split('.').pop() || 'csv').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5);
+  const rand = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('');
+  const path = `imports/${Date.now()}-${rand}.${ext}`;
+  const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'text/csv', upsert: false });
+  if (!up.error) filePath = path; // keeping the original is a nicety; the import itself doesn't depend on it
+  const { data, error } = await supabase.from('tax_imports')
+    .insert({ kind, channel, file_name: file.name, file_path: filePath }).select('*').single();
+  if (error) { if (filePath) await supabase.storage.from(BUCKET).remove([filePath]); fail(error); }
+  return importFromDb(data);
+};
+
+const chunks = <T,>(list: T[], size = 400): T[][] =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/** Save statement lines. Lines already imported (same channel + fingerprint) are skipped, not doubled. */
+export const insertTaxTransactions = async (importId: string, txns: Omit<TaxTransaction, 'id'>[]): Promise<TaxTransaction[]> => {
+  const saved: TaxTransaction[] = [];
+  for (const part of chunks(txns)) {
+    const { data, error } = await supabase.from('tax_payments').upsert(part.map(t => ({
+      import_id: importId, date: t.date, amount_ksh: t.amountKsh, direction: t.direction, channel: t.channel,
+      description: t.description || null, reference: t.reference || null, tag: t.tag, order_key: t.orderKey || null,
+      match_method: t.matchMethod || null, original_amount: t.originalAmount ?? null, currency: t.currency || null,
+      fingerprint: t.fingerprint,
+    })), { onConflict: 'channel,fingerprint', ignoreDuplicates: true }).select('*');
+    if (error) fail(error);
+    saved.push(...(data || []).map(txnFromDb));
+  }
+  await supabase.from('tax_imports').update({ row_count: saved.length }).eq('id', importId);
+  return saved;
+};
+
+/** Save invoice-sheet rows as orders. A row imported before (same fingerprint) is skipped. */
+export const insertSheetOrders = async (
+  importId: string, rows: (Omit<TaxOrderRow, 'id'> & { importFingerprint: string })[],
+): Promise<TaxOrderRow[]> => {
+  const saved: TaxOrderRow[] = [];
+  for (const part of chunks(rows)) {
+    const { data, error } = await supabase.from('tax_orders').upsert(part.map(r => ({
+      ...rowToDb({ ...r, importId }), import_fingerprint: r.importFingerprint,
+    })), { onConflict: 'import_fingerprint', ignoreDuplicates: true }).select('*');
+    if (error) fail(error);
+    saved.push(...(data || []).map(rowFromDb));
+  }
+  await supabase.from('tax_imports').update({ row_count: saved.length }).eq('id', importId);
+  return saved;
+};
+
+/** Undo an import: its lines, its orders and any expenses made from its lines all go, with the file. */
+export const deleteTaxImport = async (imp: TaxImport): Promise<void> => {
+  const { error } = await supabase.from('tax_imports').delete().eq('id', imp.id);
+  if (error) fail(error);
+  if (imp.filePath) await supabase.storage.from(BUCKET).remove([imp.filePath]);
+};
+
+/**
+ * Tag a statement line. Tagged "business cost", it becomes an expense (with a
+ * guessed category he can change); tagged anything else, that expense goes.
+ */
+export const tagTaxTransaction = async (
+  t: TaxTransaction, patch: { tag: TxnTag | null; orderKey?: string | null; matchMethod?: TaxTransaction['matchMethod'] },
+): Promise<{ txn: TaxTransaction; expense?: TaxExpense; removedExpense?: boolean }> => {
+  const { data, error } = await supabase.from('tax_payments').update({
+    tag: patch.tag, order_key: patch.orderKey ?? null, match_method: patch.orderKey ? (patch.matchMethod || 'manual') : null,
+  }).eq('id', t.id).select('*').single();
+  if (error) fail(error);
+  const txn = txnFromDb(data);
+  if (txn.tag === 'business_expense' && txn.direction === 'out') {
+    const { data: existing } = await supabase.from('tax_expenses').select('*').eq('source_payment_id', t.id).maybeSingle();
+    if (existing) return { txn, expense: expenseFromDb(existing) };
+    const { data: e, error: e2 } = await supabase.from('tax_expenses').insert({
+      date: txn.date, amount_ksh: txn.amountKsh, channel: txn.channel, category: guessExpenseCategory(txn.description),
+      description: txn.description || null, tag: 'business', source_payment_id: t.id,
+      has_etims_with_my_pin: false, is_import_with_customs_record: false,
+    }).select('*').single();
+    if (e2) fail(e2);
+    return { txn, expense: expenseFromDb(e) };
+  }
+  const { data: gone } = await supabase.from('tax_expenses').delete().eq('source_payment_id', t.id).select('id');
+  return { txn, removedExpense: !!(gone && gone.length) };
 };

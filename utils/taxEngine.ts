@@ -144,6 +144,18 @@ export interface TaxOrder {
   customsUnderMyPin?: boolean;
   /** Invoice was in another currency and has been converted. */
   convertedFrom?: string;
+  /**
+   * What the client paid in total, from an imported sheet. Used when no cost is
+   * recorded: until one is, the whole amount counts as his income — which is
+   * how KRA would read it without paperwork.
+   */
+  receivedKsh?: number;
+  /** Which import this order came from, if any. */
+  importId?: string;
+  /** The M-Pesa / Paystack code on the invoice — used to match statement lines. */
+  paymentRef?: string;
+  /** Money received against the invoice so far. */
+  amountPaidKsh?: number;
 }
 
 export interface OrderFigures {
@@ -168,8 +180,18 @@ const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 export const orderFigures = (o: TaxOrder, s: Pick<TaxSettings, 'treatDisbursementsAsPassThrough'>): OrderFigures => {
   const pass = s.treatDisbursementsAsPassThrough;
   if (o.type === 'AGENT') {
-    const income = n(o.serviceFeeKsh) + n(o.personalFeeKsh);
     const disb = n(o.itemCostKsh) + n(o.passthroughShippingKsh);
+    // Imported from his sheet with the amount received; once he fills in the
+    // cost (and no fee), the fee is what's left: received − cost.
+    const derivedFee = n(o.receivedKsh) > 0 && disb > 0 && !n(o.serviceFeeKsh) && !n(o.personalFeeKsh)
+      ? Math.max(0, n(o.receivedKsh) - disb) : null;
+    const income = derivedFee ?? n(o.serviceFeeKsh) + n(o.personalFeeKsh);
+    // Imported with only the amount received: no cost proven, so none excluded.
+    if (n(o.receivedKsh) > 0 && income + disb === 0) {
+      const r = n(o.receivedKsh);
+      return { income: r, turnover: r, grossTurnover: r, cogs: 0, profit: r,
+        costMissing: true, feeMissing: false, etimsShouldCover: r };
+    }
     return {
       income, turnover: pass ? income : income + disb, grossTurnover: income + disb,
       cogs: 0, profit: income, costMissing: false, feeMissing: income <= 0,
@@ -238,6 +260,8 @@ export const orderFromInvoice = (
     clientChargeKsh: 0, agentChargeKsh: 0,
     excluded: false,
     convertedFrom: fx !== 1 ? `${inv.currency} ${n(inv.totalKES).toLocaleString('en-US')}` : undefined,
+    paymentRef: inv.paystackReference || undefined,
+    amountPaidKsh: (inv.isPaid ? Math.max(n(inv.totalKES), n(inv.amountPaidKES)) : n(inv.amountPaidKES)) * fx,
   };
   if (stock) {
     const cost = n(inv.buyingPriceKES) * fx;
@@ -283,6 +307,8 @@ export interface TaxOrderRow {
   excluded?: boolean | null;
   notes?: string | null;
   customsUnderMyPin?: boolean | null;
+  receivedKsh?: number | null;
+  importId?: string | null;
 }
 
 const OVERRIDABLE = [
@@ -290,6 +316,7 @@ const OVERRIDABLE = [
   'itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh',
   'salePriceKsh', 'qty', 'unitLandedCostKsh', 'clientChargeKsh', 'agentChargeKsh',
   'etimsInvoiceNo', 'etimsAmountKsh', 'etimsIssuedAt', 'excluded', 'notes', 'customsUnderMyPin',
+  'receivedKsh', 'importId',
 ] as const;
 
 /** Lay a row's filled-in fields over an order. Blank fields leave the invoice's value. */
@@ -361,6 +388,8 @@ export interface TaxExpense {
   hasEtimsWithMyPin: boolean;
   isImportWithCustomsRecord: boolean;
   tag: 'business' | 'personal' | 'owner_pay';
+  /** Made from a statement line tagged as a business cost — removed with it. */
+  sourcePaymentId?: string | null;
 }
 
 /** A cost KRA will accept: an eTIMS invoice with his PIN, or an import in customs records. */

@@ -1,5 +1,6 @@
 import type { TaxExpense, TaxOrderRow } from './taxEngine';
 import type { TaxDocument } from './taxHealth';
+import type { TaxTransaction } from './taxImport';
 
 /**
  * Demo records for the tax tracker (build spec §7). Made-up numbers only — no
@@ -55,4 +56,20 @@ export const DEMO_EXPENSES: TaxExpense[] = [
   { id: 'demo-owner-pay', date: '2026-12-15', amountKsh: 50_000, channel: 'bank_kes', category: 'other',
     description: 'Salary to my personal account — drawings, not deductible', orderKey: null,
     hasEtimsWithMyPin: false, isImportWithCustomsRecord: false, tag: 'owner_pay' },
+];
+
+/** Made-up statement lines, a few tagged and a few not, for previewing the tagging screen. */
+const demoTxn = (id: string, o: Partial<TaxTransaction>): TaxTransaction => ({
+  id, date: '2026-12-01', amountKsh: 0, direction: 'in', channel: 'till', description: '', reference: null,
+  tag: null, orderKey: null, matchMethod: null, fingerprint: id, ...o,
+});
+export const DEMO_TRANSACTIONS: TaxTransaction[] = [
+  demoTxn('demo-t1', { date: '2026-12-19', amountKsh: 30_000, description: 'Payment from 2547xxxxx - DEMO CLIENT B', reference: 'DEMO1AAA' }),
+  demoTxn('demo-t2', { date: '2026-11-05', amountKsh: 1_010_000, channel: 'bank_kes', description: 'RTGS FROM DEMO CLIENT A', reference: 'FT-DEMO-2',
+    tag: 'business_income', orderKey: 'man:demo-agent-machine', matchMethod: 'manual' }),
+  demoTxn('demo-t3', { date: '2026-12-03', amountKsh: 1_000, direction: 'out', description: 'Merchant Payment to DEMO DATA BUNDLES 1122', reference: 'DEMO3CCC' }),
+  demoTxn('demo-t4', { date: '2026-12-10', amountKsh: 1_000, direction: 'out', description: 'Merchant Payment to DEMO DATA BUNDLES 3344', reference: 'DEMO4DDD' }),
+  demoTxn('demo-t5', { date: '2026-12-15', amountKsh: 50_000, direction: 'out', channel: 'bank_kes', description: 'TRANSFER TO OWN ACCOUNT', tag: 'owner_pay' }),
+  demoTxn('demo-t6', { date: '2026-12-12', amountKsh: 8_000, description: 'Payment from 2547xxxxx - DEMO WALK-IN', reference: 'DEMO6FFF', tag: 'business_income' }),
+  demoTxn('demo-t7', { date: '2026-11-20', amountKsh: 2_500, direction: 'out', channel: 'mpesa_personal', description: 'Pay Bill to DEMO SUPERMARKET', reference: 'DEMO7GGG', tag: 'personal' }),
 ];
