@@ -1,5 +1,6 @@
 // Client helper for the WhatsApp message agent. Talks to /api/message-agent.
 import { logSentEmail } from './sentEmails';
+import { adminAuthHeader, SESSION_EXPIRED } from './adminAuth';
 
 export type MessageIntent = 'reminder' | 'ready' | 'shipped' | 'thanks' | 'review' | 'custom';
 
@@ -76,9 +77,11 @@ export async function draftClientMessage(
   input: MessageAgentInput
 ): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
+    const auth = await adminAuthHeader();
+    if (!auth) return { success: false, error: SESSION_EXPIRED };
     const res = await fetch('/api/message-agent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(input)
     });
     const data = await res.json();

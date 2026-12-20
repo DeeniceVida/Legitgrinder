@@ -1,4 +1,5 @@
 // Client helper for the Manager (Supervisor). Talks to /api/supervisor.
+import { adminAuthHeader, SESSION_EXPIRED } from './adminAuth';
 
 export interface SupervisorPayload {
   // create_order
@@ -45,9 +46,11 @@ export async function askSupervisor(
   snapshot: string
 ): Promise<{ success: boolean; data?: SupervisorReply; error?: string }> {
   try {
+    const auth = await adminAuthHeader();
+    if (!auth) return { success: false, error: SESSION_EXPIRED };
     const res = await fetch('/api/supervisor', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify({ messages, snapshot })
     });
     const data = await res.json();

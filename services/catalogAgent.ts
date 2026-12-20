@@ -1,5 +1,6 @@
 // Client helper for the catalog agent. Talks to the Cloudflare Function at
 // /api/catalog-agent — the ANTHROPIC_API_KEY lives server-side, never here.
+import { adminAuthHeader, SESSION_EXPIRED } from './adminAuth';
 
 export interface CatalogAgentInput {
   note: string;
@@ -25,9 +26,11 @@ export async function generateProductListing(
   input: CatalogAgentInput
 ): Promise<{ success: boolean; product?: CatalogAgentResult; error?: string }> {
   try {
+    const auth = await adminAuthHeader();
+    if (!auth) return { success: false, error: SESSION_EXPIRED };
     const res = await fetch('/api/catalog-agent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(input)
     });
 

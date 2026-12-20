@@ -108,10 +108,39 @@ Match orders by client name or product from the snapshot to find the ref. Pure q
 
 If he asks what you can do: (1) reports & summaries over any period from live data — this week / this month / all-time recaps, orders, revenue booked vs collected, balances owed, what needs attention, group buys, shop stock; (2) hands-free actions with one confirm — create an order, list a product (you write the listing), update tracking, launch a group buy; (3) draft WhatsApp messages he sends himself. You can see the whole business; nothing is off-limits to ask. Everything you DO (not just answer) shows up in front of him before and after — nothing happens behind his back.`;
 
+// Both public by design — the anon key is a publishable key that already ships
+// in the client bundle (same as notify-rider.ts and tax-advisor.ts).
+const SUPABASE_URL = 'https://okfrcfgcnjkindwbquic.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_g_SRjmEZGw7RHs4Kz24eZQ_qXebmnZ0';
+
+/** Only a signed-in admin may call this. Otherwise anyone could spend the API credit. */
+const isAdmin = async (jwt: string): Promise<boolean> => {
+  try {
+    const me = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
+    });
+    if (!me.ok) return false;
+    const user = await me.json() as { id?: string };
+    if (!user?.id) return false;
+    const prof = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role`,
+      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` } });
+    if (!prof.ok) return false;
+    const rows = await prof.json() as Array<{ role?: string }>;
+    return rows?.[0]?.role === 'admin';
+  } catch {
+    return false;
+  }
+};
+
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   try {
     const { request, env } = context;
     if (!env.ANTHROPIC_API_KEY) return json({ error: 'ANTHROPIC_API_KEY missing' }, 500);
+
+    const jwt = (request.headers.get('Authorization') || '').replace(/^Bearer /i, '').trim();
+    if (!jwt || !(await isAdmin(jwt))) {
+      return json({ error: 'Not authorised. Sign in to the dashboard as an admin and try again.' }, 401);
+    }
 
     const body = await request.json() as { messages?: { role: string; content: string }[]; snapshot?: string };
     const history = Array.isArray(body.messages) ? body.messages.slice(-12) : [];
