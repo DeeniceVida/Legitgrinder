@@ -44,9 +44,11 @@ export async function sendStatusEmail(
   input: StatusEmailInput
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const auth = await adminAuthHeader();
+    if (!auth) return { success: false, error: SESSION_EXPIRED };
     const res = await fetch('/api/order-status-email', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(input)
     });
     const data = await res.json();

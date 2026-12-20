@@ -3,9 +3,37 @@
 // Available at POST /api/send-email once deployed.
 //
 // REQUIRED: add RESEND_API_KEY to Cloudflare Pages → Settings → Environment variables.
+//
+// Two ways in, and only two:
+//
+//   1. The signed-in ADMIN (Authorization: Bearer <session token>) sends any
+//      invoice or receipt, to anyone, with a PDF — the dashboard and the
+//      Receipts tab. Same isAdmin check as notify-rider.ts and tax-advisor.ts.
+//
+//   2. A PUBLIC page (pay link, shop checkout, group-buy deposit) asks only
+//      { source, number, reference }: "the receipt for this payment". Nothing
+//      else it sends is used. The claim_receipt_email function
+//      (secure_customer_emails.sql) returns the STORED email, name and amounts,
+//      and only when that payment reference is on that order; each reference
+//      gets one receipt. No PDF on this path — a page could forge one.
+//
+// Anything else is refused, so nobody can send a genuine-looking LegitGrinder
+// invoice with their own pay details to a customer.
 
 interface Env {
     RESEND_API_KEY: string;
+}
+
+// Both public by design — the anon key is a *publishable* key and already
+// ships inside the client bundle (same as notify-rider.ts).
+const SUPABASE_URL = 'https://okfrcfgcnjkindwbquic.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_g_SRjmEZGw7RHs4Kz24eZQ_qXebmnZ0';
+
+/** What a public page may send. Everything else in the body is ignored. */
+interface ReceiptRequest {
+    source: 'invoice' | 'group';
+    number: string;
+    reference: string;
 }
 
 interface LineItem { name: string; quantity?: number; priceKES?: number; }
@@ -163,36 +191,149 @@ export function buildHtml(p: EmailPayload): string {
 </body></html>`;
 }
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-    const { request, env } = context;
+const isAdmin = async (jwt: string, fetcher: typeof fetch = fetch): Promise<boolean> => {
+    try {
+        const me = await fetcher(`${SUPABASE_URL}/auth/v1/user`, {
+            headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
+        });
+        if (!me.ok) return false;
+        const user = await me.json() as { id?: string };
+        if (!user?.id) return false;
+        const prof = await fetcher(
+            `${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role`,
+            { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` } },
+        );
+        if (!prof.ok) return false;
+        const rows = await prof.json() as Array<{ role?: string }>;
+        return rows?.[0]?.role === 'admin';
+    } catch {
+        return false;
+    }
+};
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Turn a public receipt request into a full payload built ONLY from the stored
+ * record. Returns null with a reason when the database says no.
+ * Links point at the site that served this function, never at one the caller names.
+ */
+export async function receiptFromRecord(
+    req: ReceiptRequest,
+    origin: string,
+    fetcher: typeof fetch = fetch,
+): Promise<{ payload?: EmailPayload; error?: string }> {
+    const res = await fetcher(`${SUPABASE_URL}/rest/v1/rpc/claim_receipt_email`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_source: req.source, p_number: req.number, p_reference: req.reference }),
+    });
+    if (!res.ok) return { error: 'lookup_failed' };
+    const d = await res.json() as any;
+    if (!d?.ok) return { error: d?.error || 'no_match' };
+    if (!EMAIL_RE.test(String(d.email || ''))) return { error: 'no_email' };
+
+    const total = Number(d.totalKES) || 0;
+    const paid = Math.min(Number(d.amountPaidKES) || 0, total || Infinity);
+    const balance = Math.max(total - paid, 0);
+    const qty = Math.max(Number(d.quantity) || 1, 1);
+    const number = String(d.number);
+    const enc = encodeURIComponent(number);
+
+    return {
+        payload: {
+            to: String(d.email),
+            kind: 'receipt',
+            invoiceNumber: number,
+            clientName: d.clientName || '',
+            productName: d.productName || undefined,
+            // One line: the stored product × quantity, priced so it adds up to the total.
+            items: [{ name: d.productName || 'Order', quantity: qty, priceKES: total / qty }],
+            currency: d.currency || 'KES',
+            totalKES: total,
+            amountPaidKES: paid,
+            balanceKES: balance,
+            reference: req.reference,
+            payUrl: balance > 0
+                ? (req.source === 'group' ? `${origin}/group/pay/${enc}` : `${origin}/pay/${enc}`)
+                : undefined,
+            trackUrl: req.source === 'invoice' ? `${origin}/tracking?id=${enc}` : undefined,
+        },
+    };
+}
+
+const REFUSALS: Record<string, [number, string]> = {
+    missing: [400, 'Missing order number or payment reference'],
+    bad_source: [400, 'Unknown order type'],
+    no_match: [403, 'That payment is not on that order'],
+    no_email: [422, 'No email address on that order'],
+    already_sent: [409, 'The receipt for that payment was already sent'],
+    lookup_failed: [502, 'Could not check the order'],
+};
+
+export async function handleSendEmail(
+    request: Request,
+    env: Env,
+    fetcher: typeof fetch = fetch,
+): Promise<Response> {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
+    const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
     try {
         if (!env.RESEND_API_KEY) {
-            return new Response(JSON.stringify({ success: false, error: 'RESEND_API_KEY not set in Cloudflare env' }), { status: 500, headers: cors });
+            return reply({ success: false, error: 'RESEND_API_KEY not set in Cloudflare env' }, 500);
         }
-        const p = await request.json() as EmailPayload;
-        if (!p.to || !p.invoiceNumber) {
-            return new Response(JSON.stringify({ success: false, error: 'Missing recipient or invoice number' }), { status: 400, headers: cors });
+        const body = await request.json() as any;
+        const jwt = (request.headers.get('Authorization') || '').replace(/^Bearer /i, '').trim();
+
+        let p: EmailPayload;
+        let attach = false;
+        if (jwt) {
+            // A token that is not an admin's is refused outright — it never
+            // falls through to the public path with a forged body.
+            if (!(await isAdmin(jwt, fetcher))) return reply({ success: false, error: 'Not authorised.' }, 401);
+            p = body as EmailPayload;
+            if (!p?.to || !p?.invoiceNumber) {
+                return reply({ success: false, error: 'Missing recipient or invoice number' }, 400);
+            }
+            attach = true;
+        } else if (body?.source && body?.number && body?.reference) {
+            const req: ReceiptRequest = {
+                source: String(body.source) as ReceiptRequest['source'],   // the database refuses anything else
+                number: String(body.number).slice(0, 80),
+                reference: String(body.reference).slice(0, 120),
+            };
+            const { payload, error } = await receiptFromRecord(req, new URL(request.url).origin, fetcher);
+            if (!payload) {
+                const [status, msg] = REFUSALS[error || 'no_match'] || REFUSALS.no_match;
+                return reply({ success: false, error: msg, code: error }, status);
+            }
+            p = payload;
+        } else {
+            return reply({ success: false, error: 'Not authorised.' }, 401);
         }
 
         const subject = (p.kind === 'receipt' ? 'Payment Receipt' : 'Your Invoice') + ` · ${p.invoiceNumber} · LegitGrinder`;
 
         const emailBody: any = { from: FROM, to: [p.to], subject, html: buildHtml(p) };
-        if (p.attachment?.content && p.attachment?.filename) {
+        if (attach && p.attachment?.content && p.attachment?.filename) {
             emailBody.attachments = [{ filename: p.attachment.filename, content: p.attachment.content }];
         }
 
-        const res = await fetch('https://api.resend.com/emails', {
+        const res = await fetcher('https://api.resend.com/emails', {
             method: 'POST',
             headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify(emailBody),
         });
         const data = await res.json() as any;
         if (!res.ok) {
-            return new Response(JSON.stringify({ success: false, error: data?.message || 'Resend send failed' }), { status: 502, headers: cors });
+            return reply({ success: false, error: data?.message || 'Resend send failed' }, 502);
         }
-        return new Response(JSON.stringify({ success: true, id: data?.id }), { headers: cors });
+        // Never echo the stored address: the page already knows the one it typed.
+        return reply({ success: true, id: data?.id });
     } catch (err: any) {
-        return new Response(JSON.stringify({ success: false, error: err.message }), { status: 500, headers: cors });
+        return reply({ success: false, error: err.message }, 500);
     }
-};
+}
+
+export const onRequestPost: PagesFunction<Env> = async (context) =>
+    handleSendEmail(context.request, context.env);

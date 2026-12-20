@@ -5,6 +5,12 @@
 // branded auto-reply to the business so they know it landed.
 // Low-quality leads (researchers / below MOQ) skip the admin email entirely and
 // only get the self-serve reply — that's the whole point of the filter.
+//
+// The auto-reply goes to whatever address the form was given, so it carries
+// nothing a stranger could use against someone else: the "browse" link is
+// built here from this site's own address, the form's free text is reduced to
+// plain words (no web addresses), and no prices typed into the form are shown.
+// The full brief, as sent, only ever goes to your own inbox.
 
 interface Env { RESEND_API_KEY: string; }
 
@@ -34,6 +40,19 @@ const ADMIN_INBOX = 'orders@legitgrinder.com';
 
 const esc = (s: any) => String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 const money = (n?: number) => (typeof n === 'number' && n > 0 ? `KES ${Math.round(n).toLocaleString('en-US')}` : '—');
+
+/**
+ * Free text the form sent (name, business, categories, items) goes into the
+ * buyer's copy as plain words only: anything that looks like a web address is
+ * dropped, so nobody can use this form to put a link of theirs into a
+ * LegitGrinder email sent to an address they typed.
+ */
+export const plain = (s: any, max = 160): string => String(s ?? '')
+    .replace(/\b(?:https?:\/\/|www\.)\S*/gi, '')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|ke|info|biz|xyz|site|link|app|me|ly|top|online|shop|store|live|click|page|dev)\b\S*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, max);
 
 /** The configured schedule, as an email table. Empty string when they didn't
  *  use the catalogue, so nothing renders. */
@@ -148,17 +167,47 @@ function buyerHtml(p: Payload): string {
 </body></html>`;
 }
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { request, env } = context;
+/** The buyer's copy: only plain words, known labels, this site's own link, no prices. */
+export function buyerCopy(p: Payload, origin: string): Payload {
+  return {
+    ...p,
+    fullName: plain(p.fullName, 80),
+    businessName: plain(p.businessName, 120) || 'your business',
+    categories: (Array.isArray(p.categories) ? p.categories : []).slice(0, 12).map(c => plain(c, 60)).filter(Boolean),
+    quantityBand: QTY_LABEL[p.quantityBand || ''] ? p.quantityBand : undefined,
+    timeline: TIME_LABEL[p.timeline || ''] ? p.timeline : undefined,
+    lineItems: (Array.isArray(p.lineItems) ? p.lineItems : []).slice(0, 40).map(l => ({
+      code: plain(l?.code, 30),
+      name: plain(l?.name, 80),
+      color: plain(l?.color, 30) || undefined,
+      qty: Math.max(0, Math.min(100000, Math.round(Number(l?.qty) || 0))),
+      unitKES: null,
+    })).filter(l => l.name || l.code),
+    estimateLow: undefined,
+    estimateHigh: undefined,
+    notes: undefined,
+    shopUrl: `${origin}/shop`,
+  };
+}
+
+export async function handleCorporateQuote(
+  request: Request,
+  env: Env,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
   try {
     if (!env.RESEND_API_KEY) {
       return new Response(JSON.stringify({ success: false, error: 'RESEND_API_KEY not set' }), { status: 500, headers: cors });
     }
     const p = await request.json() as Payload;
-    if (!p.email || !p.businessName) {
+    p.email = String(p?.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email) || p.email.length > 160 || !p.businessName) {
       return new Response(JSON.stringify({ success: false, error: 'Missing business name or email' }), { status: 400, headers: cors });
     }
+    const origin = new URL(request.url).origin;
+    // Never a link the form chose, in either copy.
+    p.shopUrl = `${origin}/shop`;
 
     const emails: any[] = [];
 
@@ -172,12 +221,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     emails.push({
-      from: FROM, to: [p.email.trim()],
+      from: FROM, to: [p.email],
       subject: 'We have your procurement brief — LegitGrinder',
-      html: buyerHtml(p),
+      html: buyerHtml(buyerCopy(p, origin)),
     });
 
-    const res = await fetch('https://api.resend.com/emails/batch', {
+    const res = await fetcher('https://api.resend.com/emails/batch', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(emails),
@@ -190,4 +239,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   } catch (err: any) {
     return new Response(JSON.stringify({ success: false, error: err.message }), { status: 500, headers: cors });
   }
-};
+}
+
+export const onRequestPost: PagesFunction<Env> = async (context) =>
+  handleCorporateQuote(context.request, context.env);

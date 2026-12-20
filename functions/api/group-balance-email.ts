@@ -6,6 +6,33 @@
 
 interface Env { RESEND_API_KEY: string; }
 
+// Dashboard only: group-buy balance emails from the Group Buys tab. Refused unless the caller's Supabase session is an
+// admin's, so nobody who finds the URL can send email in LegitGrinder's name.
+// Same check as send-email.ts / notify-rider.ts (Pages Functions are bundled
+// one by one, so it is copied, not imported). Both keys are public by design.
+const SUPABASE_URL = 'https://okfrcfgcnjkindwbquic.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_g_SRjmEZGw7RHs4Kz24eZQ_qXebmnZ0';
+
+export const isAdmin = async (jwt: string): Promise<boolean> => {
+  try {
+    const me = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
+    });
+    if (!me.ok) return false;
+    const user = await me.json() as { id?: string };
+    if (!user?.id) return false;
+    const prof = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role`,
+      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` } },
+    );
+    if (!prof.ok) return false;
+    const rows = await prof.json() as Array<{ role?: string }>;
+    return rows?.[0]?.role === 'admin';
+  } catch {
+    return false;
+  }
+};
+
 interface Recipient {
   email: string;
   name?: string;
@@ -95,6 +122,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   try {
     if (!env.RESEND_API_KEY) {
       return new Response(JSON.stringify({ success: false, error: 'RESEND_API_KEY not set' }), { status: 500, headers: cors });
+    }
+    const jwt = (request.headers.get('Authorization') || '').replace(/^Bearer /i, '').trim();
+    if (!jwt || !(await isAdmin(jwt))) {
+      return new Response(JSON.stringify({ success: false, error: 'Not authorised.' }), { status: 401, headers: cors });
     }
     const p = await request.json() as Payload;
     const list = (p.recipients || []).filter(r =>

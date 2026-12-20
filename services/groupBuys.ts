@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { logSentEmail } from './sentEmails';
+import { adminAuthHeader, SESSION_EXPIRED } from './adminAuth';
 
 /** A colour a buyer can pick. Purely a choice — it never changes the price. */
 export interface GroupColor {
@@ -196,9 +197,11 @@ export const sendGroupBalanceEmails = async (args: {
 }): Promise<{ success: boolean; sent?: number; skipped?: number; recipients?: string[]; error?: string }> => {
   const emails = (args.recipients || []).map(r => r.email).filter(Boolean);
   try {
+    const auth = await adminAuthHeader();
+    if (!auth) return { success: false, error: SESSION_EXPIRED };
     const res = await fetch('/api/group-balance-email', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(args)
     });
 

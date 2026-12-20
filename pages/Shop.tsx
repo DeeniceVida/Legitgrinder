@@ -6,7 +6,7 @@ import {
 } from '@phosphor-icons/react';
 import { Availability, Product, ProductVariation, OrderStatus } from '../types';
 import { WHATSAPP_NUMBER } from '../constants';
-import { getStockStatus, createInvoice, verifyPaystackPayment, decrementProductStock, decrementVariantOptions, fetchLiveStock, sendInvoiceEmail } from '../services/supabaseData';
+import { getStockStatus, createInvoice, verifyPaystackPayment, decrementProductStock, decrementVariantOptions, fetchLiveStock, sendPaymentReceipt } from '../services/supabaseData';
 import { priceForSelection, fromPriceOf, needsVariantForPrice, publicStockLabel, effectiveStock, isAccessory, variantInStock, isPurchasable, sellableQuantity, soldOutOptionGroups, shelveProducts } from '../utils/productPricing';
 import { logProductEnquiry } from '../services/enquiries';
 import { logSentEmail } from '../services/sentEmails';
@@ -266,21 +266,14 @@ const Shop: React.FC<ShopProps> = ({ products, onUpdateProducts }) => {
         //     to ask for proof, and on a six-figure order they will want it
         //     before they have finished reading the WhatsApp message.
         //     keepalive, because the redirect below would otherwise abort it.
+        //     The server builds it from the invoice just saved, and only
+        //     because this payment reference is on it.
         if (receiptTo && invoiceResult.invoiceNumber) {
-          sendInvoiceEmail({
-            to: receiptTo,
-            kind: 'receipt',
-            invoiceNumber: invoiceResult.invoiceNumber,
-            clientName: authUser?.user_metadata?.full_name || 'Guest Elite',
-            productName: fullProductName,
-            items: [{ name: fullProductName, quantity, priceKES: totalPrice }],
-            currency: 'KES',
-            totalKES: totalPrice * quantity,
-            amountPaidKES: totalPrice * quantity,
-            balanceKES: 0,
-            reference: response.reference,
-            trackUrl: `${window.location.origin}/tracking?id=${trackingCode}`,
-          }, true).catch(() => {});
+          sendPaymentReceipt(
+            { source: 'invoice', number: invoiceResult.invoiceNumber, reference: response.reference },
+            receiptTo,
+            true,
+          ).catch(() => {});
         }
 
         // 3. Deduct purchased pieces from stock (locally-stocked items only —

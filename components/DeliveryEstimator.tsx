@@ -380,23 +380,14 @@ const DeliveryEstimator: React.FC<Props> = ({ reference, item, origin: originPro
     // And their own copy of the tracking link. The browser only remembers it
     // on THIS device; the email is what survives a switched phone or a closed
     // private window. Best-effort, same as above — the delivery is booked.
+    // Only the booking's token goes: the server emails the address saved with
+    // the booking, once, with everything taken from what was saved.
     if (email.trim() && res.customerToken) {
       fetch('/api/delivery-booked', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
-        body: JSON.stringify({
-          to: email.trim(),
-          customerName: name.trim(),
-          item, reference,
-          deliveryType: mode,
-          courierName: mode === 'parcel' ? courier.trim() : undefined,
-          dropLabel: mode === 'parcel'
-            ? [courier.trim(), receiverDest.trim()].filter(Boolean).join(' → ')
-            : [building.trim(), unit.trim() && `House ${unit.trim()}`].filter(Boolean).join(' · ') || undefined,
-          feeKES: res.deliveryFeeKES ?? shownQuote.total,
-          trackUrl: `${window.location.origin}/delivery/${res.customerToken}`,
-        }),
+        body: JSON.stringify({ token: res.customerToken }),
       }).catch(() => {});
       setEmailedTo(email.trim());
     }

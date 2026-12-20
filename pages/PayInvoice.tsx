@@ -3,8 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { PaystackButton } from 'react-paystack';
 import { SealCheck, WhatsappLogo, Receipt, ShieldCheck, CircleNotch } from '@phosphor-icons/react';
 import { supabase } from '../lib/supabase';
-import { verifyPaystackPayment, recordInvoicePayment, sendInvoiceEmail } from '../services/supabaseData';
-import { generateDocumentAttachment } from '../utils/receiptDocument';
+import { verifyPaystackPayment, recordInvoicePayment, sendPaymentReceipt } from '../services/supabaseData';
 import { WHATSAPP_NUMBER } from '../constants';
 
 /**
@@ -99,29 +98,16 @@ const PayInvoice: React.FC = () => {
     const balanceKES = result ? result.balanceKES : 0;
     const balanceNote = balanceKES > 0 ? `\nBalance remaining: KES ${balanceKES.toLocaleString()}` : '';
 
-    // Email the client their receipt with a downloadable branded PDF attached
-    // (best-effort; the /api/send-email function runs on the live site only)
-    (async () => {
-      const docData = {
-        kind: 'receipt' as const,
-        invoiceNumber: invoice!.invoiceNumber,
-        clientName: invoice!.clientName,
-        productName: invoice!.productName,
-        currency: invoice!.currency,
-        totalKES: invoice!.totalKES,
-        amountPaidKES: invoice!.totalKES - balanceKES,  // running total paid
-        balanceKES,
-        reference: response.reference,
-      };
-      const attachment = await generateDocumentAttachment(docData);
-      await sendInvoiceEmail({
-        ...docData,
-        to: email,
-        payUrl: balanceKES > 0 ? `${window.location.origin}/pay/${invoice!.invoiceNumber}` : undefined,
-        trackUrl: `${window.location.origin}/tracking?id=${invoice!.invoiceNumber}`,
-        attachment,
-      });
-    })().catch(console.error);
+    // Email the client their receipt (best-effort; /api/send-email runs on the
+    // live site only). The server builds it from the invoice as now stored —
+    // amounts, balance, pay-balance link — and only because this payment
+    // reference was just recorded on it. Only if that recording worked.
+    if (result) {
+      sendPaymentReceipt(
+        { source: 'invoice', number: invoice!.invoiceNumber, reference: response.reference },
+        email,
+      ).catch(console.error);
+    }
     const msg = encodeURIComponent(
       `✅ PAY-LINK PAYMENT RECEIVED\n\n` +
       `Invoice: ${invoice?.invoiceNumber}\n` +

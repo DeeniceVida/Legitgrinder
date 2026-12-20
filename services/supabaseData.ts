@@ -1,6 +1,7 @@
 
 import { supabase } from '../lib/supabase';
 import { logSentEmail } from './sentEmails';
+import { adminAuthHeader, SESSION_EXPIRED } from './adminAuth';
 import { SHOP_SALE_NOTE } from '../utils/shopSale';
 import { PricelistItem, Product, Availability, Client, Consultation, ConsultationStatus, BlogPost, FAQItem, Invoice, OrderStatus, SourcingRequest, EBook, PaymentStatus } from '../types';
 
@@ -64,13 +65,13 @@ export interface InvoiceEmailPayload {
 }
 
 /**
- * @param keepalive Let the request finish after the page navigates away. The
- * shop hands the browser to WhatsApp the instant payment succeeds, which
- * aborts any request still in flight — including the buyer's own receipt.
+ * DASHBOARD ONLY: send any invoice or receipt, to anyone, with a PDF. The
+ * function refuses this unless the admin's sign-in token comes with it — so a
+ * stranger can't send a genuine-looking invoice in your name.
+ * Public pages use sendPaymentReceipt below instead.
  */
 export const sendInvoiceEmail = async (
     payload: InvoiceEmailPayload,
-    keepalive = false
 ): Promise<{ success: boolean; error?: string }> => {
     const log = (status: 'sent' | 'failed', error?: string) => logSentEmail({
         kind: payload.kind === 'receipt' ? 'receipt' : 'invoice',
@@ -79,11 +80,15 @@ export const sendInvoiceEmail = async (
         status, error, reference: payload.invoiceNumber,
     });
     try {
+        const auth = await adminAuthHeader();
+        if (!auth) {
+            log('failed', SESSION_EXPIRED);
+            return { success: false, error: SESSION_EXPIRED };
+        }
         const res = await fetch('/api/send-email', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...auth },
             body: JSON.stringify(payload),
-            keepalive,
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
@@ -95,6 +100,53 @@ export const sendInvoiceEmail = async (
         return { success: true };
     } catch (e: any) {
         console.error('sendInvoiceEmail error:', e);
+        log('failed', e.message);
+        return { success: false, error: e.message };
+    }
+};
+
+/**
+ * PUBLIC PAGES: email the customer the receipt for a payment they just made.
+ *
+ * Sends only which order and which payment. The server looks the order up and
+ * builds the receipt from what is STORED — name, amounts, email address — and
+ * only if that payment reference is on that order. One receipt per payment;
+ * no PDF on this path (a page could forge one). Call it AFTER the payment is
+ * recorded, or the reference won't be on the order yet.
+ *
+ * @param logTo The address the buyer typed, for the sent-email log only.
+ * @param keepalive Let the request finish after the page navigates away. The
+ * shop hands the browser to WhatsApp the instant payment succeeds, which
+ * aborts any request still in flight — including the buyer's own receipt.
+ */
+export const sendPaymentReceipt = async (
+    req: { source: 'invoice' | 'group'; number: string; reference: string },
+    logTo: string,
+    keepalive = false,
+): Promise<{ success: boolean; error?: string }> => {
+    const log = (status: 'sent' | 'failed', error?: string) => logSentEmail({
+        kind: 'receipt',
+        recipient: logTo,
+        subject: `Payment Receipt · ${req.number}`,
+        status, error, reference: req.number,
+    });
+    try {
+        const res = await fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: req.source, number: req.number, reference: req.reference }),
+            keepalive,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            console.error('sendPaymentReceipt failed:', data?.error);
+            log('failed', data?.error);
+            return { success: false, error: data?.error };
+        }
+        log('sent');
+        return { success: true };
+    } catch (e: any) {
+        console.error('sendPaymentReceipt error:', e);
         log('failed', e.message);
         return { success: false, error: e.message };
     }
@@ -1045,9 +1097,11 @@ export const notifyBackInStock = async (product: Product): Promise<{ notified: n
 
         const recipients = [...new Set(rows.map(r => (r.email || '').trim().toLowerCase()).filter(Boolean))];
         const origin = typeof window !== 'undefined' ? window.location.origin : 'https://legitgrinder.com';
+        const auth = await adminAuthHeader();
+        if (!auth) return { notified: 0 };
         const res = await fetch('/api/notify-restock', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...auth },
             body: JSON.stringify({
                 productName: product.name,
                 productUrl: `${origin}/shop?product=${product.id}`,

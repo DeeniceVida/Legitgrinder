@@ -570,37 +570,25 @@ export const requestDelivery = async (r: {
 /**
  * Email the customer their delivery receipt, right after the rider uploads it.
  *
- * The address is fetched through a function keyed on the rider's own token, so
- * a rider can only ever pull the address for a job that is actually theirs —
- * the page never reads the deliveries table.
+ * The server looks the address up through a function keyed on the rider's own
+ * token, so a rider can only ever email the customer of a job that is actually
+ * theirs — and neither the page nor the request chooses who it goes to.
  */
 export const emailDeliveryReceipt = async (
   token: string,
   deliveryId: string,
 ): Promise<{ sent: boolean; reason?: string }> => {
   try {
-    const { data, error } = await supabase.rpc('delivery_receipt_recipient', {
-      p_token: token,
-      p_delivery_id: deliveryId,
-    });
-    if (error || !data?.ok) return { sent: false, reason: 'lookup-failed' };
-    if (!data.email) return { sent: false, reason: 'no-email' };
-
+    // Only the rider's token and the job go. The server does the lookup
+    // itself and builds the email from what is stored.
     const res = await fetch('/api/delivery-receipt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
-      body: JSON.stringify({
-        to: data.email,
-        customerName: data.customerName,
-        item: data.item,
-        courierName: data.courierName,
-        parcelFeeKES: data.parcelFeeKES,
-        parcelRef: data.parcelRef,
-        receiptUrl: data.receiptUrl,
-        trackUrl: `${window.location.origin}/delivery/${data.customerToken}`,
-      }),
+      body: JSON.stringify({ token, deliveryId }),
     });
+    if (res.status === 422) return { sent: false, reason: 'no-email' };
+    if (res.status === 403) return { sent: false, reason: 'lookup-failed' };
     return { sent: res.ok };
   } catch {
     return { sent: false, reason: 'network' };

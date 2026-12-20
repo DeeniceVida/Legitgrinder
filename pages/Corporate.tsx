@@ -149,7 +149,7 @@ const Corporate: React.FC = () => {
     if (!res.success) { setSubmitting(false); setError(res.error || 'Could not submit your request.'); return; }
 
     // Emails are best-effort — the request is already safely recorded.
-    notifyCorporateQuote({ ...payload, shopUrl: `${window.location.origin}/shop` }).catch(() => {});
+    notifyCorporateQuote(payload).catch(() => {});   // the server adds its own shop link
     setSubmitting(false);
     setDone(true);
   };

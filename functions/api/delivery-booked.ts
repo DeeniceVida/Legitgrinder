@@ -8,28 +8,87 @@
 // It is not a receipt and not a bill. The delivery fee named here is the one
 // they agreed on the page and pay the rider at the door.
 //
-// POST /api/delivery-booked
+// POST /api/delivery-booked   { token }
+//
+// The page sends ONLY the booking's tracking token. Who it goes to, what it
+// says and where the button points all come from the stored booking, through
+// claim_delivery_booked_email (secure_customer_emails.sql): the address typed
+// at booking, once per booking, within two hours. Nobody can use this to send
+// a LegitGrinder email with their own link to an address of their choosing.
 
 interface Env { RESEND_API_KEY: string; }
+
+// Both public by design (the anon key ships in the client bundle).
+const SUPABASE_URL = 'https://okfrcfgcnjkindwbquic.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_g_SRjmEZGw7RHs4Kz24eZQ_qXebmnZ0';
 
 const FROM = 'LegitGrinder <orders@legitgrinder.com>';
 const LOGO = 'https://res.cloudinary.com/dsthpp4oj/image/upload/v1766830586/legitGrinder_PNG_3x-100_oikrja.jpg';
 const esc = (s: any) => String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 const money = (n: number) => `KES ${Math.round(n || 0).toLocaleString('en-US')}`;
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+/**
+ * Free text a customer typed (name, item, places) goes into the email as plain
+ * words only: anything that looks like a web address is dropped, so nobody can
+ * book a delivery just to get a link of theirs into a LegitGrinder email.
+ */
+export const plain = (s: any, max = 160): string => String(s ?? '')
+    .replace(/\b(?:https?:\/\/|www\.)\S*/gi, '')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|ke|info|biz|xyz|site|link|app|me|ly|top|online|shop|store|live|click|page|dev)\b\S*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, max);
+
+const REFUSALS: Record<string, [number, string]> = {
+    missing: [400, 'No booking given'],
+    no_match: [403, 'No booking to confirm (or it has no email)'],
+    already_sent: [409, 'That booking was already emailed'],
+    lookup_failed: [502, 'Could not check the booking'],
+};
+
+export async function handleDeliveryBooked(
+    request: Request,
+    env: Env,
+    fetcher: typeof fetch = fetch,
+): Promise<Response> {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
+    const refuse = (code: string) => {
+        const [status, error] = REFUSALS[code] || REFUSALS.no_match;
+        return new Response(JSON.stringify({ success: false, error, code }), { status, headers: cors });
+    };
     try {
-        const p = await context.request.json() as any;
-        if (!context.env.RESEND_API_KEY) {
+        const body = await request.json() as any;
+        if (!env.RESEND_API_KEY) {
             return new Response(JSON.stringify({ success: false, error: 'RESEND_API_KEY not set' }), { status: 500, headers: cors });
         }
-        if (!p.to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(p.to).trim())) {
-            return new Response(JSON.stringify({ success: false, error: 'No valid address' }), { status: 400, headers: cors });
-        }
-        if (!p.trackUrl) {
-            return new Response(JSON.stringify({ success: false, error: 'No tracking link to send' }), { status: 400, headers: cors });
-        }
+        const token = String(body?.token || '').trim().slice(0, 64);
+        if (token.length < 12) return refuse('missing');
+
+        const look = await fetcher(`${SUPABASE_URL}/rest/v1/rpc/claim_delivery_booked_email`, {
+            method: 'POST',
+            headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ p_token: token }),
+        });
+        if (!look.ok) return refuse('lookup_failed');
+        const d = await look.json() as any;
+        if (!d?.ok) return refuse(d?.error || 'no_match');
+        const to = String(d.email || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return refuse('no_match');
+
+        // Everything below is from the stored booking. Links are this site's own.
+        const isParcelRow = d.deliveryType === 'parcel';
+        const p = {
+            customerName: plain(d.customerName, 120),
+            item: plain(d.item, 200),
+            reference: plain(d.reference, 60),
+            deliveryType: d.deliveryType,
+            courierName: plain(d.courierName, 80),
+            dropLabel: isParcelRow
+                ? [plain(d.courierName, 80), plain(d.receiverDestination, 80)].filter(Boolean).join(' → ')
+                : [plain(d.dropBuilding, 80), plain(d.dropUnit, 30) && `House ${plain(d.dropUnit, 30)}`].filter(Boolean).join(' · '),
+            feeKES: d.feeKES == null ? null : Number(d.feeKES),
+            trackUrl: `${new URL(request.url).origin}/delivery/${encodeURIComponent(String(d.customerToken || token))}`,
+        };
 
         const first = String(p.customerName || 'there').trim().split(/\s+/)[0] || 'there';
         const isParcel = p.deliveryType === 'parcel';
@@ -80,15 +139,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   </div>
 </body></html>`;
 
-        const res = await fetch('https://api.resend.com/emails', {
+        const res = await fetcher('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${context.env.RESEND_API_KEY}`,
+                'Authorization': `Bearer ${env.RESEND_API_KEY}`,
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
                 from: FROM,
-                to: [String(p.to).trim()],
+                to: [to],
                 subject: `Your delivery is booked${p.reference ? ` · ${p.reference}` : ''} · LegitGrinder`,
                 html,
             }),
@@ -101,4 +160,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     } catch (e: any) {
         return new Response(JSON.stringify({ success: false, error: e?.message }), { status: 500, headers: cors });
     }
-};
+}
+
+export const onRequestPost: PagesFunction<Env> = async (context) =>
+    handleDeliveryBooked(context.request, context.env);
