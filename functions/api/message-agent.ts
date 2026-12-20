@@ -38,11 +38,40 @@ const SYSTEM_PROMPT = `You write WhatsApp messages that Dennis (owner of LegitGr
 
 Voice: warm, personal, professional, and concise — like a trusted agent texting a client, not a marketing blast. Kenyan English where natural. Keep it short enough for WhatsApp (a few short lines). At most one or two tasteful emoji. Address the client by first name. Never invent amounts, dates, or facts you were not given. If a pay link or tracking link is provided and relevant, include it on its own line. Sign off simply as "— Dennis, LegitGrinder". Output ONLY the message text, nothing else.`;
 
+// Both public by design — the anon key is a publishable key that already ships
+// in the client bundle (same as notify-rider.ts and tax-advisor.ts).
+const SUPABASE_URL = 'https://okfrcfgcnjkindwbquic.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_g_SRjmEZGw7RHs4Kz24eZQ_qXebmnZ0';
+
+/** Only a signed-in admin may call this. Otherwise anyone could spend the API credit. */
+const isAdmin = async (jwt: string): Promise<boolean> => {
+  try {
+    const me = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
+    });
+    if (!me.ok) return false;
+    const user = await me.json() as { id?: string };
+    if (!user?.id) return false;
+    const prof = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role`,
+      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` } });
+    if (!prof.ok) return false;
+    const rows = await prof.json() as Array<{ role?: string }>;
+    return rows?.[0]?.role === 'admin';
+  } catch {
+    return false;
+  }
+};
+
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   try {
     const { request, env } = context;
     if (!env.ANTHROPIC_API_KEY) {
       return json({ error: 'Server misconfiguration: ANTHROPIC_API_KEY missing' }, 500);
+    }
+
+    const jwt = (request.headers.get('Authorization') || '').replace(/^Bearer /i, '').trim();
+    if (!jwt || !(await isAdmin(jwt))) {
+      return json({ error: 'Not authorised. Sign in to the dashboard as an admin and try again.' }, 401);
     }
 
     const b = (await request.json()) as MessageRequest;
