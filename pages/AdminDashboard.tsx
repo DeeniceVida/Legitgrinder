@@ -50,6 +50,10 @@ import { collectedKES, feeMissing, outstandingKES, sumCollected, sumFeesEarned, 
 import { isShopSale, isImportOrder } from '../utils/shopSale';
 import SoldStockTab from '../components/SoldStockTab';
 import TaxTab from '../components/TaxTab';
+import NewOrderTaxCheck from '../components/NewOrderTaxCheck';
+import { checkNewOrder, taxRowForNewInvoice, OrderTaxChoice } from '../utils/orderTaxCheck';
+import { DEFAULT_TAX_SETTINGS, TaxSettings, nairobiDate } from '../utils/taxEngine';
+import { fetchTaxSettings, saveTaxOrderRow } from '../services/tax';
 import NewSalesAlert from '../components/NewSalesAlert';
 import SupervisorPanel from '../components/SupervisorPanel';
 import { UserGear } from '@phosphor-icons/react';
@@ -457,6 +461,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [manualOrderCurrency, setManualOrderCurrency] = useState<'KES' | 'USD'>('KES');
   /** Business goods and work machines carry the higher rate — see utils/serviceFee. */
   const [manualFeeBusiness, setManualFeeBusiness] = useState(false);
+  /** The Tax check box on the New Order form: what he tapped, and the form as typed so far. */
+  const [manualTaxChoice, setManualTaxChoice] = useState<OrderTaxChoice>({ type: null });
+  const [manualFormSnap, setManualFormSnap] = useState<Record<string, string>>({});
+  const [taxSettings, setTaxSettings] = useState<TaxSettings>(DEFAULT_TAX_SETTINGS);
+  /** False until his saved tax settings load (or the tax tables aren't set up) — then nothing extra is saved. */
+  const [taxReady, setTaxReady] = useState(false);
   const [amendFeeBusiness, setAmendFeeBusiness] = useState(false);
   // Receipt form. "Sum in words" writes itself from the amount received, but
   // stays fully editable — once it's been hand-edited we stop overwriting it.
@@ -728,10 +738,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     XLSX.writeFile(workbook, `Tax_Supporting_Docs_${suffix}.xlsx`);
   };
 
-  const handleCreateManualOrder = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const paymentStatus = formData.get('paymentStatus') as PaymentStatus;
+  useEffect(() => {
+    if (!isCreatingManualInvoice) return;
+    setManualTaxChoice({ type: null });
+    setManualFormSnap({});
+    fetchTaxSettings().then(s => { setTaxSettings(s); setTaxReady(true); }).catch(() => setTaxReady(false));
+  }, [isCreatingManualInvoice]);
+
+  /** The invoice the New Order form describes. Used by the live Tax check and by Create Order. */
+  const manualInvoiceFrom = (get: (k: string) => string): Partial<Invoice> => {
+    const formData = { get: (k: string) => get(k) ?? '' };
+    const paymentStatus = (formData.get('paymentStatus') || manualOrderPaymentStatus) as PaymentStatus;
     const isPaid = paymentStatus === PaymentStatus.PAID;
 
     // Quantity counts. This used to sum unit prices only, so leaving Total blank
@@ -774,9 +791,31 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       createdAt: createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined,
       currency: manualOrderCurrency
     };
+    return invoiceData;
+  };
+
+  /** The Tax check for the order as typed so far. */
+  const manualTaxCheck = (invoiceData: Partial<Invoice>) => checkNewOrder(
+    { id: 'draft', invoiceNumber: '', status: 'Pending', lastUpdate: '', ...invoiceData,
+      createdAt: invoiceData.createdAt || new Date().toISOString() } as Invoice,
+    products, taxSettings, manualTaxChoice, nairobiDate(new Date().toISOString()));
+
+  const handleCreateManualOrder = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const invoiceData = manualInvoiceFrom(k => (fd.get(k) as string) ?? '');
 
     const result = await createManualInvoice(invoiceData);
     if (result.success) {
+      // Sort it for tax now, not at year end: the deal type he tapped, the
+      // shipping agent's charge, the eTIMS number. Nothing extra = nothing saved.
+      const row = taxReady && result.id
+        ? taxRowForNewInvoice(manualTaxCheck(invoiceData), manualTaxChoice, result.id, nairobiDate(new Date().toISOString()))
+        : null;
+      if (row) {
+        try { await saveTaxOrderRow(row); }
+        catch (err) { alert('Order created, but its tax details were not saved — open it in Admin → Tax to finish. ' + ((err as Error)?.message || '')); }
+      }
       setIsCreatingManualInvoice(false);
       window.location.reload(); // Refresh to show new invoice
     } else {
@@ -4358,7 +4397,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            <form id="manualOrderForm" onSubmit={handleCreateManualOrder} className="flex-1 overflow-y-auto px-7 py-6 space-y-5">
+            <form id="manualOrderForm" onSubmit={handleCreateManualOrder}
+              onInput={e => setManualFormSnap(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>)}
+              className="flex-1 overflow-y-auto px-7 py-6 space-y-5">
               {/* Client */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
@@ -4557,6 +4598,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
               </div>
+
+              <NewOrderTaxCheck
+                check={manualTaxCheck(manualInvoiceFrom(k => k === 'paymentStatus' ? manualOrderPaymentStatus
+                  : k === 'amountPaidKES' ? manualOrderPaidAmount : manualFormSnap[k] ?? ''))}
+                choice={manualTaxChoice} onChoice={setManualTaxChoice} inputCls={inputCls} />
             </form>
 
             {/* Footer — live total + actions (sticky) */}

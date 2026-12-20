@@ -7,3 +7,4 @@ export * from '../../utils/taxIdentify';
 export * from '../../utils/taxDemo';
 export * from '../../utils/taxWhatIf';
 export * from '../../utils/taxAdvisor';
+export * from '../../utils/orderTaxCheck';
