@@ -24,6 +24,7 @@ import TaxImportPanel from './TaxImportPanel';
 import TaxTransactionsPanel from './TaxTransactionsPanel';
 import TaxShipmentsPanel from './TaxShipmentsPanel';
 import TaxIdentifyPanel from './TaxIdentifyPanel';
+import TaxExportPanel from './TaxExportPanel';
 import TaxAdvisorPanel, { AdviceList } from './TaxAdvisorPanel';
 
 /**
@@ -484,6 +485,8 @@ const TaxTab: React.FC<{
 
       <TaxTransactionsPanel txns={txns} orders={orders} settings={settings} year={year} ready={importsReady}
         store={store} onTagged={txnTagged} focus={focus} />
+
+      <TaxExportPanel key={year} orders={orders} expenses={expenses} docs={docs} health={health} settings={settings} year={year} demo={demo} />
 
       {/* --- Accountant + settings --------------------------------------- */}
       {card(<>

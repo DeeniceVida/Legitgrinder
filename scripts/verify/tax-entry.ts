@@ -8,3 +8,4 @@ export * from '../../utils/taxDemo';
 export * from '../../utils/taxWhatIf';
 export * from '../../utils/taxAdvisor';
 export * from '../../utils/orderTaxCheck';
+export { buildExportPack, toCsv, monthsWithRecords, periodLabel, periodPrefix, DISCLAIMER, ACCOUNTANT_QUESTIONS } from '../../utils/taxExport';
