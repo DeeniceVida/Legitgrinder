@@ -181,6 +181,15 @@ export interface TaxOrder {
   paymentRef?: string;
   /** Money received against the invoice so far. */
   amountPaidKsh?: number;
+  /**
+   * What the client is charged in all, as the invoice says (in KES). On an
+   * agent order the item cost, shipping, fee and personal fee are SHARES of
+   * this — typing a shipping figure takes it out of the item cost, it does
+   * not add to the total.
+   */
+  invoiceTotalKsh?: number;
+  /** How the invoice itself splits that total, before anything typed in the Tax tab. */
+  invoiceSplit?: { itemCostKsh: number; passthroughShippingKsh: number; serviceFeeKsh: number };
   /** The invoice records only a total: no line items, no buying price, shipping or fee. */
   breakdownMissing?: boolean;
   /** Which shipping agent carried it, as the invoice says. */
@@ -303,6 +312,7 @@ export const orderFromInvoice = (
     clientPhone: inv.clientWhatsapp || undefined,
     clientEmail: inv.clientEmail || undefined,
     amountPaidKsh: (inv.isPaid ? Math.max(n(inv.totalKES), n(inv.amountPaidKES)) : n(inv.amountPaidKES)) * fx,
+    invoiceTotalKsh: total,
   };
   // An eBook is his own product, sold online: every shilling is his fee, nothing passes through.
   if (/^\s*eBook:/i.test(inv.productName || '') && !(inv.items || []).length) {
@@ -324,13 +334,12 @@ export const orderFromInvoice = (
   const ship = items.length ? shipFromLines : (n(inv.shippingFeeKES) + n(inv.logisticsCostKES)) * fx;
   const disb = Math.max(0, total - fee);
   const breakdownMissing = !items.length && !fee && !n(inv.buyingPriceKES) && !n(inv.shippingFeeKES) && !n(inv.logisticsCostKES);
-  return {
-    ...base,
-    breakdownMissing,
+  const split = {
     serviceFeeKsh: fee,
     passthroughShippingKsh: Math.min(ship, disb),
     itemCostKsh: Math.max(0, disb - Math.min(ship, disb)),
   };
+  return { ...base, breakdownMissing, ...split, invoiceSplit: split };
 };
 
 /** The tax_orders row: either extra detail for one invoice, or a whole order of its own. */
@@ -383,6 +392,16 @@ export const applyRow = (o: TaxOrder, row: TaxOrderRow): TaxOrder => {
   }
   // Figures typed in (or imported from his sheet) fill the gap an invoice left.
   if (['itemCostKsh', 'passthroughShippingKsh', 'serviceFeeKsh', 'receivedKsh'].some(k => (row as any)[k] != null)) out.breakdownMissing = false;
+  // An agent invoice: shipping or a fee typed in without an item cost is carved
+  // OUT of the invoice total, and the item cost is what is left. (It used to
+  // keep the invoice's item cost, so 20,000 shipping on a 60,000 invoice made
+  // an 80,000 order.) Type an item cost too and all your figures are kept.
+  const agent = (row.type || o.type) === 'AGENT';
+  const carved = ['passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh'].some(k => (row as any)[k] != null && (row as any)[k] !== '');
+  if (agent && o.source === 'invoice' && n(o.invoiceTotalKsh) > 0 && carved
+      && (row.itemCostKsh == null || (row as any).itemCostKsh === '')) {
+    out.itemCostKsh = Math.max(0, n(o.invoiceTotalKsh) - n(out.passthroughShippingKsh) - n(out.serviceFeeKsh) - n(out.personalFeeKsh));
+  }
   // Personal money, a refund, or a sale already on another order: not income here.
   if (row.identifyStatus && row.identifyStatus !== 'described') out.excluded = true;
   if (row.type) {

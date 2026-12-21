@@ -152,5 +152,35 @@ const importInv = {
   check('already set aside enough → nothing more to put by', y2.suggestedMonthlySetAside === 0);
 }
 
+// ── Shipping/fee typed on an agent invoice come OUT of its total (WOODSHARK, LG100056) ──
+{
+  const wood = { id: 'w1', invoiceNumber: 'LG100056', clientName: 'WOODSHARK VENTURES LIMITED', createdAt: '2026-12-20T12:32:54Z',
+    productName: 'Pegboard Set 232 x 41 cm 2 PCS', totalKES: 60000, amountPaidKES: 42000, isPaid: false, paymentStatus: 'Partially Paid',
+    currency: 'KES', items: [{ name: 'Pegboard Set 232 x 41 cm 2 PCS', priceKES: 60000, quantity: 1 }] };
+  const o = orderFromInvoice(wood, [], S);
+  check('woodshark as invoiced: item cost 60,000, no shipping, no fee', o.itemCostKsh === 60000 && o.passthroughShippingKsh === 0 && o.serviceFeeKsh === 0, o);
+  check('woodshark remembers its invoice total', o.invoiceTotalKsh === 60000);
+  const ship = applyRow(o, { id: 'r', invoiceId: 'w1', passthroughShippingKsh: 20000 });
+  check('20,000 shipping typed → item cost becomes 40,000 (not an 80,000 order)', ship.itemCostKsh === 40000 && ship.passthroughShippingKsh === 20000, ship);
+  check('… and the three still add up to 60,000', ship.itemCostKsh + ship.passthroughShippingKsh + ship.serviceFeeKsh === 60000);
+  const both = applyRow(o, { id: 'r', invoiceId: 'w1', passthroughShippingKsh: 20000, serviceFeeKsh: 5000 });
+  check('shipping 20,000 + fee 5,000 → item cost 35,000', both.itemCostKsh === 35000, both);
+  check('… fee 5,000 is the income; eTIMS should cover 5,000', orderFigures(both, S).income === 5000 && orderFigures(both, S).etimsShouldCover === 5000, orderFigures(both, S));
+  const pers = applyRow(o, { id: 'r', invoiceId: 'w1', passthroughShippingKsh: 20000, serviceFeeKsh: 4000, personalFeeKsh: 1000 });
+  check('personal fee also comes out of the total', pers.itemCostKsh === 35000, pers);
+  const typed = applyRow(o, { id: 'r', invoiceId: 'w1', itemCostKsh: 30000, passthroughShippingKsh: 20000 });
+  check('item cost typed too → his figures are kept as typed', typed.itemCostKsh === 30000 && typed.passthroughShippingKsh === 20000, typed);
+  const huge = applyRow(o, { id: 'r', invoiceId: 'w1', passthroughShippingKsh: 90000 });
+  check('shipping bigger than the total → item cost 0, never negative', huge.itemCostKsh === 0, huge);
+  const etimsOnly = applyRow(o, { id: 'r', invoiceId: 'w1', etimsInvoiceNo: 'KRAMW0001' });
+  check('only an eTIMS number typed → the split is left alone', etimsOnly.itemCostKsh === 60000, etimsOnly);
+  const asStock = applyRow(o, { id: 'r', invoiceId: 'w1', type: 'STOCK' });
+  check('re-marked as stock → sale is still the 60,000 total', asStock.salePriceKsh === 60000, asStock);
+  const built = buildOrders([wood], [], [{ id: 'r', invoiceId: 'w1', passthroughShippingKsh: 20000 }], S)[0];
+  check('buildOrders agrees: 40,000 + 20,000', built.itemCostKsh === 40000 && built.passthroughShippingKsh === 20000, built);
+  const hand = orderFromRow({ id: 'h', date: '2026-12-01', type: 'AGENT', status: 'paid_in_full', itemCostKsh: 10000, passthroughShippingKsh: 5000, serviceFeeKsh: 2000 });
+  check('hand-typed orders are untouched (no invoice total to carve from)', hand.itemCostKsh === 10000, hand);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -16,6 +16,7 @@ import type { TaxStore, TaxFocus } from './TaxTab';
  */
 
 const money = (n: number) => Math.round(n).toLocaleString('en-US');
+const n0 = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const TYPE_LABEL: Record<TaxOrderType, string> = { AGENT: 'Agent', STOCK: 'Stock', SHIPPING_ONLY: 'Shipping only' };
 const TYPE_CHIP: Record<TaxOrderType, string> = {
   AGENT: 'bg-teal-50 text-[#3D8593]', STOCK: 'bg-indigo-50 text-indigo-600', SHIPPING_ONLY: 'bg-amber-50 text-[#c77700]',
@@ -268,10 +269,34 @@ const OrderEditor: React.FC<{
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // Which paper the attach box starts on; the eTIMS button switches it.
+  const [docKind, setDocKind] = useState<'etims_invoice' | undefined>(undefined);
+  const docsRef = useRef<HTMLDivElement>(null);
 
   const type = ((d.type as string) || order?.type || 'AGENT') as TaxOrderType;
+
+  // An agent invoice: item cost, shipping, fee and personal fee are SHARES of
+  // what the client is charged. Show how the boxes split it as you type.
+  const numOrNull = (k: string) => {
+    const v = String(d[k] ?? '').replace(/,/g, '').trim();
+    return v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+  };
+  const split = (fromInvoice && type === 'AGENT' && order?.invoiceSplit && n0(order.invoiceTotalKsh) > 0)
+    ? applyRow({ ...order, ...order.invoiceSplit, personalFeeKsh: 0, type: 'AGENT' }, {
+        id: 'preview',
+        itemCostKsh: numOrNull('itemCostKsh'),
+        passthroughShippingKsh: numOrNull('passthroughShippingKsh'),
+        serviceFeeKsh: numOrNull('serviceFeeKsh'),
+        personalFeeKsh: numOrNull('personalFeeKsh'),
+      })
+    : null;
+  const splitTotal = split ? n0(split.itemCostKsh) + n0(split.passthroughShippingKsh) + n0(split.serviceFeeKsh) + n0(split.personalFeeKsh) : 0;
+  const invoiceTotal = n0(order?.invoiceTotalKsh);
   const ph = (k: string) => {
     if (!fromInvoice || !order) return '';
+    if (k === 'itemCostKsh' && split && numOrNull('itemCostKsh') == null
+        && ['passthroughShippingKsh', 'serviceFeeKsh', 'personalFeeKsh'].some(f => numOrNull(f) != null))
+      return `${money(split.itemCostKsh)} (rest of the ${money(invoiceTotal)})`;
     const v: any = (order as any)[k];
     return v == null || v === '' ? '' : NUM_FIELDS.includes(k) ? `${Number(v).toLocaleString('en-US')} (invoice)` : `${v} (invoice)`;
   };
@@ -375,6 +400,15 @@ const OrderEditor: React.FC<{
           {input('agentChargeKsh', 'Agent charges you')}
         </>}
       </div>
+      {split && (
+        <div className={`mt-2 rounded-xl px-3 py-2 text-[11px] leading-snug ${Math.round(splitTotal) === Math.round(invoiceTotal) ? 'bg-teal-50 text-[#2b6570]' : 'bg-amber-50 text-[#a85d00]'}`}>
+          Item cost {money(split.itemCostKsh)} + shipping {money(split.passthroughShippingKsh)} + your fee {money(n0(split.serviceFeeKsh) + n0(split.personalFeeKsh))}
+          {' '}= <strong>KES {money(splitTotal)}</strong>
+          {Math.round(splitTotal) === Math.round(invoiceTotal)
+            ? <> — matches the invoice total. Shipping and your fee come <em>out of</em> the {money(invoiceTotal)}; they don't add to it.</>
+            : <> — but the client is charged <strong>KES {money(invoiceTotal)}</strong> on the invoice. These should add up to that. Leave item cost empty and it fills itself with whatever is left.</>}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
         {input('etimsInvoiceNo', 'eTIMS invoice no.', 'text')}
@@ -382,6 +416,20 @@ const OrderEditor: React.FC<{
         {input('etimsIssuedAt', 'eTIMS issued', 'date')}
         {input('clientKraPin', 'Client KRA PIN (optional)', 'text')}
       </div>
+      {order && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!docsReady}
+            onClick={() => { setDocKind('etims_invoice'); setTimeout(() => docsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }}
+            className="px-3 py-1.5 rounded-lg bg-white border border-[#3D8593] text-[#3D8593] text-[10px] font-black uppercase tracking-wider disabled:opacity-40">
+            Upload the eTIMS invoice from iTax
+          </button>
+          <span className="text-[10.5px] text-gray-500 leading-snug">
+            {docs.some(x => x.kind === 'etims_invoice')
+              ? (String(d.etimsInvoiceNo || '').trim() ? 'eTIMS invoice attached.' : 'Attached — now type its invoice number in the box above and save. The number is what clears the "no eTIMS" warning.')
+              : 'Attach the PDF, then type its invoice number above. The number is what clears the "no eTIMS" warning.'}
+          </span>
+        </div>
+      )}
       {refReady && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
           {input('paymentRef', 'M-Pesa / bank code — proof the client paid', 'text')}
@@ -394,7 +442,7 @@ const OrderEditor: React.FC<{
       {order && (
         <p className="text-[11px] text-gray-600 mt-3">
           eTIMS invoice for this order should be for <strong>KES {money(orderFigures(
-            type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), settings).etimsShouldCover)}</strong>
+            split || (type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type })), settings).etimsShouldCover)}</strong>
           {type !== 'STOCK' && settings.treatDisbursementsAsPassThrough ? ' — your fee only, not the client\'s money.' : '.'}
           {ownerPin(settings) ? <> Issue it under your PIN <span className="font-mono">{ownerPin(settings)}</span>.</> : ''}
         </p>
@@ -406,16 +454,19 @@ const OrderEditor: React.FC<{
       </label>
 
       {order ? (
+        <div ref={docsRef}>
         <TaxDocumentsBox
+          key={docKind || 'default'}
           owner={{ orderKey: order.key }}
           docs={docs}
           missing={docHealth(type === order.type ? order : applyRow(order, { id: order.rowId || 'preview', type }), docs, paidKeys).missing}
-          defaultKind={type === 'SHIPPING_ONLY' ? 'agent_etims_invoice' : 'supplier_receipt'}
+          defaultKind={docKind || (type === 'SHIPPING_ONLY' ? 'agent_etims_invoice' : 'supplier_receipt')}
           canSave={docsReady}
           store={store}
           onAdded={onDocAdded}
           onDeleted={onDocDeleted}
         />
+        </div>
       ) : (
         <p className="text-[11px] text-gray-400 mt-3">Save the order first, then attach its receipts and invoices.</p>
       )}
