@@ -5,6 +5,7 @@ import { Invoice, Client, Consultation } from '../types';
 import { fetchWaitlistEmails } from '../services/supabaseData';
 import { fetchCorporateQuotes } from '../services/corporate';
 import { fetchGroupOrders } from '../services/groupBuys';
+import { fetchNewsletterSubscribers } from '../services/newsletter';
 
 /**
  * Admin → Clients → the mailing list.
@@ -14,14 +15,14 @@ import { fetchGroupOrders } from '../services/groupBuys';
  * see them. This gathers them into one deduplicated list you can copy or
  * export when a campaign is worth running.
  *
- * Deliberately NOT a new table. Nothing is stored, nothing has to be kept in
- * sync, and no migration has to be run: it reads what is already there, every
- * time you open it. An address that only exists here is an address that came
- * from somewhere real.
+ * This panel stores nothing itself: it reads what is already there, every time
+ * you open it. The one source made for marketing is newsletter_subscribers —
+ * people who asked for it. Everyone else gave an address for some other reason.
  */
 
 /** Where an address was picked up. Order matters — first match names the row. */
 const SOURCES = [
+  { key: 'newsletter', label: 'Newsletter', color: 'bg-orange-50 text-orange-600' },
   { key: 'buyer', label: 'Bought', color: 'bg-emerald-50 text-emerald-600' },
   { key: 'client', label: 'Registered', color: 'bg-teal-50 text-[#3D8593]' },
   { key: 'group', label: 'Group buy', color: 'bg-indigo-50 text-indigo-500' },
@@ -57,6 +58,7 @@ const AudiencePanel: React.FC<Props> = ({ clients, invoices, consultations }) =>
   const [waitlist, setWaitlist] = useState<{ email: string; createdAt: string }[]>([]);
   const [corporate, setCorporate] = useState<{ email: string; name?: string; createdAt: string }[]>([]);
   const [group, setGroup] = useState<{ email: string; name?: string; createdAt: string }[]>([]);
+  const [newsletter, setNewsletter] = useState<{ email: string; createdAt: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<SourceKey | 'all'>('all');
   const [query, setQuery] = useState('');
@@ -68,8 +70,10 @@ const AudiencePanel: React.FC<Props> = ({ clients, invoices, consultations }) =>
       fetchWaitlistEmails().catch(() => []),
       fetchCorporateQuotes().catch(() => []),
       fetchGroupOrders().catch(() => []),
-    ]).then(([w, c, g]) => {
+      fetchNewsletterSubscribers().catch(() => []),
+    ]).then(([w, c, g, n]) => {
       setWaitlist(w);
+      setNewsletter(n);
       setCorporate(c.filter(q => q.email).map(q => ({
         email: q.email, name: q.fullName || q.businessName, createdAt: q.createdAt,
       })));
@@ -107,9 +111,10 @@ const AudiencePanel: React.FC<Props> = ({ clients, invoices, consultations }) =>
     corporate.forEach(c => add(c.email, 'corporate', { name: c.name, at: c.createdAt }));
     group.forEach(g => add(g.email, 'group', { name: g.name, at: g.createdAt }));
     waitlist.forEach(w => add(w.email, 'waitlist', { at: w.createdAt }));
+    newsletter.forEach(n => add(n.email, 'newsletter', { at: n.createdAt }));
 
     return [...byEmail.values()].sort((a, b) => b.lastSeen - a.lastSeen);
-  }, [clients, invoices, consultations, corporate, group, waitlist]);
+  }, [clients, invoices, consultations, corporate, group, waitlist, newsletter]);
 
   const counts = useMemo(() => {
     const n: Record<string, number> = {};
@@ -251,8 +256,8 @@ const AudiencePanel: React.FC<Props> = ({ clients, invoices, consultations }) =>
           </div>
 
           <p className="px-6 py-3 border-t border-neutral-50 text-[10px] font-medium text-gray-400 leading-relaxed">
-            These addresses were given to place an order or ask a question, not to receive marketing.
-            When you do run a campaign, send it through a proper bulk sender with an unsubscribe link —
+            Only the people marked Newsletter asked for offers and tips. The rest gave their address to
+            place an order or ask a question. When you do run a campaign, send it through a proper bulk sender with an unsubscribe link —
             pasting a few hundred into a normal email gets the domain flagged as spam.
           </p>
         </>

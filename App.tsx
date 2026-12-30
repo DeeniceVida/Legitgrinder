@@ -28,6 +28,7 @@ import RequestDelivery from './pages/RequestDelivery';
 import DeliveryTracking from './pages/DeliveryTracking';
 import WhatsAppWidget from './components/WhatsAppWidget';
 import SafeImage from './components/SafeImage';
+import NewsletterSignup from './components/NewsletterSignup';
 import ValentineTheme from './components/ValentineTheme';
 import EidTheme from './components/EidTheme';
 import './valentines.css';
@@ -44,7 +45,7 @@ import {
   fetchEBooks
 } from './services/supabaseData';
 import {
-  InstagramLogo, TiktokLogo, WhatsappLogo, GoogleLogo, PaperPlaneTilt, MapPin, Phone
+  InstagramLogo, TiktokLogo, WhatsappLogo, GoogleLogo, MapPin, Phone
 } from '@phosphor-icons/react';
 import { PHONE_MODELS_SCHEMA, WHATSAPP_NUMBER } from './constants';
 import {
@@ -317,33 +318,7 @@ const AppContent: React.FC = () => {
                   The most reliable bridge between global tech markets and Kenyan importers. Powered by transparency.
                 </p>
 
-                <p className="eyebrow text-white/40 mb-4">Get price drops &amp; import tips</p>
-                <form
-                  className="flex max-w-sm"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const email = new FormData(e.currentTarget).get('newsletter_email');
-                    const msg = encodeURIComponent(`Hi LegitGrinder! Please add me to your newsletter for price drops & import tips. My email: ${email}`);
-                    window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${msg}`, '_blank');
-                  }}
-                >
-                  <label htmlFor="newsletter_email" className="sr-only">Email address</label>
-                  <input
-                    id="newsletter_email"
-                    name="newsletter_email"
-                    type="email"
-                    required
-                    placeholder="Your email address"
-                    className="flex-1 bg-white/5 border border-white/15 rounded-l-full px-6 py-4 text-sm placeholder:text-white/30 focus:bg-white/10 transition-colors"
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Subscribe"
-                    className="bg-[#FF9900] hover:bg-[#e68a00] transition-colors rounded-r-full px-6 flex items-center justify-center"
-                  >
-                    <PaperPlaneTilt size={18} weight="fill" />
-                  </button>
-                </form>
+                <NewsletterSignup />
               </div>
 
               {/* Link columns */}
